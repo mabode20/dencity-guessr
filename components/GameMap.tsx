@@ -173,7 +173,7 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
         source: "outside",
         paint: {
           "fill-color": "#353b47",
-          "fill-opacity": mapMode === "hard" ? 0.52 : 0.46
+          "fill-opacity": mapMode === "hard" ? 0.66 : 0.58
         }
       },
       {
@@ -181,8 +181,19 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
         type: "fill",
         source: "region",
         paint: {
-          "fill-color": "#17b978",
-          "fill-opacity": 0.2
+          "fill-color": "#21d98b",
+          "fill-opacity": 0.46
+        }
+      },
+      {
+        id: "region-glow",
+        type: "line",
+        source: "region",
+        paint: {
+          "line-color": "#ffd447",
+          "line-width": 12,
+          "line-blur": 5,
+          "line-opacity": 0.72
         }
       },
       {
@@ -191,9 +202,8 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
         source: "region",
         paint: {
           "line-color": "#ffd447",
-          "line-width": 4,
-          "line-opacity": 1,
-          "line-dasharray": [0.5, 2]
+          "line-width": 5,
+          "line-opacity": 1
         }
       },
       {
@@ -262,7 +272,10 @@ function pointInGeometry(
   );
 }
 
-function getRegionBounds(region: Region): LngLatBoundsLike {
+function getRegionView(region: Region): {
+  bounds: LngLatBoundsLike;
+  center: [number, number];
+} {
   const positions: number[][] = [];
 
   if (region.geometry.geometry.type === "Polygon") {
@@ -277,11 +290,42 @@ function getRegionBounds(region: Region): LngLatBoundsLike {
 
   const longitudes = positions.map(([longitude]) => longitude);
   const latitudes = positions.map(([, latitude]) => latitude);
+  const minimumLongitude = Math.min(...longitudes);
+  const maximumLongitude = Math.max(...longitudes);
+  const minimumLatitude = Math.min(...latitudes);
+  const maximumLatitude = Math.max(...latitudes);
 
-  return [
-    [Math.min(...longitudes), Math.min(...latitudes)],
-    [Math.max(...longitudes), Math.max(...latitudes)]
-  ];
+  return {
+    bounds: [
+      [minimumLongitude, minimumLatitude],
+      [maximumLongitude, maximumLatitude]
+    ],
+    center: [
+      (minimumLongitude + maximumLongitude) / 2,
+      (minimumLatitude + maximumLatitude) / 2
+    ]
+  };
+}
+
+function focusRegion(
+  map: MapLibreMap,
+  region: Region,
+  duration = 1200
+): void {
+  const view = getRegionView(region);
+  const fittedCamera = map.cameraForBounds(view.bounds, {
+    padding: 88,
+    maxZoom: 4.5
+  });
+  const fittedZoom = fittedCamera?.zoom ?? 1.5;
+
+  map.flyTo({
+    center: view.center,
+    zoom: Math.max(0.45, Math.min(4.2, fittedZoom - 0.75)),
+    bearing: 0,
+    pitch: 0,
+    duration
+  });
 }
 
 function createMarkerElement(
@@ -322,8 +366,8 @@ export default function GameMap({
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: createGlobeStyle(regionRef.current, mapMode),
-      center: [regionRef.current.center[1], regionRef.current.center[0]],
-      zoom: 1.3,
+      center: [0, 18],
+      zoom: 0.75,
       minZoom: 0,
       maxZoom: 8,
       pitch: 0,
@@ -340,11 +384,6 @@ export default function GameMap({
 
     map.on("load", () => {
       setMapReady(true);
-      map.fitBounds(getRegionBounds(regionRef.current), {
-        padding: 56,
-        maxZoom: 5,
-        duration: 700
-      });
     });
 
     map.on("click", (event: MapMouseEvent) => {
@@ -382,11 +421,7 @@ export default function GameMap({
       createOutsideMask(region)
     );
     (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
-    map.fitBounds(getRegionBounds(region), {
-      padding: 56,
-      maxZoom: 5,
-      duration: 700
-    });
+    focusRegion(map, region);
   }, [mapReady, region]);
 
   useEffect(() => {
@@ -411,7 +446,7 @@ export default function GameMap({
     map.setPaintProperty(
       "outside-mask",
       "fill-opacity",
-      mapMode === "hard" ? 0.52 : 0.46
+      mapMode === "hard" ? 0.66 : 0.58
     );
   }, [mapMode, mapReady]);
 
