@@ -401,6 +401,27 @@ button:focus-visible {
   outline: none;
 }
 
+.globe-region-outline {
+  height: 100%;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: absolute;
+  width: 100%;
+  z-index: 4;
+}
+
+.globe-region-outline path {
+  fill: none;
+  filter:
+    drop-shadow(0 0 4px rgba(255, 212, 71, 1))
+    drop-shadow(0 0 10px rgba(255, 212, 71, 0.78));
+  stroke: var(--yellow);
+  stroke-linejoin: round;
+  stroke-width: 5;
+  vector-effect: non-scaling-stroke;
+}
+
 .maplibregl-ctrl-bottom-right {
   bottom: 0.2rem;
   right: 0.2rem;

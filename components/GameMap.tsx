@@ -332,6 +332,95 @@ function focusRegion(
   });
 }
 
+function createProjectedRegionPath(
+  map: MapLibreMap,
+  region: Region
+): string {
+  const mapCenter = map.getCenter();
+  const polygons =
+    region.geometry.geometry.type === "Polygon"
+      ? [region.geometry.geometry.coordinates]
+      : region.geometry.geometry.coordinates;
+
+  return polygons
+    .flatMap((polygon) =>
+      polygon.map((ring) => {
+        const sampledRing: number[][] = [];
+
+        for (let index = 0; index < ring.length - 1; index += 1) {
+          const [startLongitude, startLatitude] = ring[index];
+          const [endLongitude, endLatitude] = ring[index + 1];
+          const longitudeDelta =
+            ((endLongitude - startLongitude + 540) % 360) - 180;
+
+          for (let step = 0; step < 5; step += 1) {
+            const progress = step / 5;
+            sampledRing.push([
+              startLongitude + longitudeDelta * progress,
+              startLatitude + (endLatitude - startLatitude) * progress
+            ]);
+          }
+        }
+
+        const allVisible = sampledRing.every(([longitude, latitude]) =>
+          isOnVisibleHemisphere(
+            mapCenter.lng,
+            mapCenter.lat,
+            longitude,
+            latitude
+          )
+        );
+        let segmentOpen = false;
+
+        const path = sampledRing
+          .map(([longitude, latitude]) => {
+            if (
+              !isOnVisibleHemisphere(
+                mapCenter.lng,
+                mapCenter.lat,
+                longitude,
+                latitude
+              )
+            ) {
+              segmentOpen = false;
+              return "";
+            }
+
+            const projected = map.project([longitude, latitude]);
+            const command = segmentOpen ? "L" : "M";
+            segmentOpen = true;
+            return `${command}${projected.x.toFixed(
+              1
+            )},${projected.y.toFixed(1)}`;
+          })
+          .filter(Boolean)
+          .join(" ");
+
+        return `${path}${allVisible ? " Z" : ""}`;
+      })
+    )
+    .join(" ");
+}
+
+function isOnVisibleHemisphere(
+  centerLongitude: number,
+  centerLatitude: number,
+  longitude: number,
+  latitude: number
+): boolean {
+  const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
+  const centerLatitudeRadians = toRadians(centerLatitude);
+  const latitudeRadians = toRadians(latitude);
+  const longitudeDeltaRadians = toRadians(longitude - centerLongitude);
+  const facingDotProduct =
+    Math.sin(centerLatitudeRadians) * Math.sin(latitudeRadians) +
+    Math.cos(centerLatitudeRadians) *
+      Math.cos(latitudeRadians) *
+      Math.cos(longitudeDeltaRadians);
+
+  return facingDotProduct > 0.015;
+}
+
 function createMarkerElement(
   kind: "guess" | "center",
   label: string
@@ -353,6 +442,7 @@ export default function GameMap({
 }: GameMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const regionOutlineRef = useRef<SVGPathElement | null>(null);
   const guessMarkerRef = useRef<maplibregl.Marker | null>(null);
   const centerMarkerRef = useRef<maplibregl.Marker | null>(null);
   const regionRef = useRef(region);
@@ -396,10 +486,20 @@ export default function GameMap({
     const cancelCameraAnimation = () => {
       map.stop();
     };
+    const updateRegionOutline = () => {
+      if (!regionOutlineRef.current) return;
+      regionOutlineRef.current.setAttribute(
+        "d",
+        createProjectedRegionPath(map, regionRef.current)
+      );
+    };
 
     map.on("load", () => {
       setMapReady(true);
+      updateRegionOutline();
     });
+    map.on("render", updateRegionOutline);
+    map.on("resize", updateRegionOutline);
     containerRef.current.addEventListener(
       "pointerdown",
       cancelCameraAnimation
@@ -441,6 +541,10 @@ export default function GameMap({
       createOutsideMask(region)
     );
     (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
+    regionOutlineRef.current?.setAttribute(
+      "d",
+      createProjectedRegionPath(map, region)
+    );
     focusRegion(map, region, 1650);
   }, [mapReady, region]);
 
@@ -522,6 +626,9 @@ export default function GameMap({
   return (
     <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>
       <div ref={containerRef} className="globe-map" aria-label="Interactive globe" />
+      <svg className="globe-region-outline" aria-hidden="true">
+        <path ref={regionOutlineRef} />
+      </svg>
       {!result && (
         <div className="map-instruction" aria-live="polite">
           {selectedPoint
