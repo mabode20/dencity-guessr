@@ -423,10 +423,6 @@ button:focus-visible {
   vector-effect: non-scaling-stroke;
 }
 
-.maplibregl-marker {
-  z-index: 7;
-}
-
 .maplibregl-ctrl-bottom-right {
   bottom: 0.2rem;
   right: 0.2rem;
@@ -446,15 +442,20 @@ button:focus-visible {
   filter: invert(1);
 }
 
-.globe-marker {
+.globe-overlay-pin {
   display: grid;
   height: 24px;
+  left: 0;
   place-items: center;
-  position: relative;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  transition: opacity 120ms ease;
   width: 24px;
+  z-index: 8;
 }
 
-.globe-marker > span {
+.globe-overlay-pin > span {
   border: 3px solid white;
   border-radius: 50%;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
@@ -462,18 +463,18 @@ button:focus-visible {
   width: 18px;
 }
 
-.globe-marker.guess > span {
+.globe-overlay-pin.guess > span {
   background: #2f6df6;
 }
 
-.globe-marker.center > span {
+.globe-overlay-pin.center > span {
   background: var(--yellow);
   border-color: var(--road);
   height: 20px;
   width: 20px;
 }
 
-.globe-marker small {
+.globe-overlay-pin small {
   background: var(--road);
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 8px;
@@ -492,7 +493,7 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-.revealed .globe-marker small {
+.revealed .globe-overlay-pin small {
   opacity: 1;
 }
 
