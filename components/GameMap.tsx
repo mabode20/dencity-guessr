@@ -336,13 +336,17 @@ function focusRegion(
   const animate = (now: number) => {
     const progress = Math.min(1, (now - startedAt) / duration);
     const easedProgress = 1 - Math.pow(1 - progress, 3);
+    const zoomOutArc = Math.sin(Math.PI * progress) * 0.7;
 
     map.jumpTo({
       center: [
         startCenter.lng + longitudeDelta * easedProgress,
         startCenter.lat + latitudeDelta * easedProgress
       ],
-      zoom: startZoom + zoomDelta * easedProgress,
+      zoom: Math.max(
+        0.05,
+        startZoom + zoomDelta * easedProgress - zoomOutArc
+      ),
       bearing: 0,
       pitch: 0
     });
@@ -489,7 +493,6 @@ export default function GameMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const cameraAnimationFrameRef = useRef<number | null>(null);
-  const cameraStartTimeoutRef = useRef<number | null>(null);
   const regionOverlayRef = useRef<SVGPathElement | null>(null);
   const guessPinRef = useRef<HTMLDivElement | null>(null);
   const centerPinRef = useRef<HTMLDivElement | null>(null);
@@ -553,10 +556,6 @@ export default function GameMap({
       );
     };
     const cancelCameraAnimation = () => {
-      if (cameraStartTimeoutRef.current !== null) {
-        window.clearTimeout(cameraStartTimeoutRef.current);
-        cameraStartTimeoutRef.current = null;
-      }
       if (cameraAnimationFrameRef.current === null) return;
       cancelAnimationFrame(cameraAnimationFrameRef.current);
       cameraAnimationFrameRef.current = null;
@@ -607,31 +606,12 @@ export default function GameMap({
       createOutsideMask(region)
     );
     (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
-
-    const beginCameraAnimation = () => {
-      if (cameraStartTimeoutRef.current !== null) {
-        window.clearTimeout(cameraStartTimeoutRef.current);
-      }
-
-      cameraStartTimeoutRef.current = window.setTimeout(() => {
-        cameraStartTimeoutRef.current = null;
-        focusRegion(map, region, cameraAnimationFrameRef, 1650);
-      }, 300);
-    };
-
-    if (map.areTilesLoaded()) {
-      beginCameraAnimation();
-    } else {
-      map.once("idle", beginCameraAnimation);
-    }
-
-    return () => {
-      map.off("idle", beginCameraAnimation);
-      if (cameraStartTimeoutRef.current !== null) {
-        window.clearTimeout(cameraStartTimeoutRef.current);
-        cameraStartTimeoutRef.current = null;
-      }
-    };
+    regionOverlayRef.current?.setAttribute(
+      "d",
+      createProjectedRegionPath(map, region)
+    );
+    map.triggerRepaint();
+    focusRegion(map, region, cameraAnimationFrameRef, 1650);
   }, [mapReady, region]);
 
   useEffect(() => {
