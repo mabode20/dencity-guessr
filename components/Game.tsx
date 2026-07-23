@@ -1,7 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import GameMap, { type MapMode } from "@/components/GameMap";
+import { useMemo, useRef, useState } from "react";
+import GameMap, {
+  type GameMapHandle,
+  type MapMode
+} from "@/components/GameMap";
 import gameData from "@/data/game-data.json";
 import {
   formatDistance,
@@ -29,6 +32,7 @@ export default function Game() {
   const [showHowTo, setShowHowTo] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [mapMode, setMapMode] = useState<MapMode>("hard");
+  const gameMapRef = useRef<GameMapHandle | null>(null);
 
   const region = rounds[roundIndex];
   const totalScore = useMemo(
@@ -62,6 +66,10 @@ export default function Game() {
       return;
     }
 
+    const nextRegion = rounds[roundIndex + 1];
+    if (nextRegion) {
+      gameMapRef.current?.showRegion(nextRegion);
+    }
     setRoundIndex((current) => current + 1);
     setSelectedPoint(null);
     setCurrentResult(null);
@@ -171,6 +179,7 @@ export default function Game() {
             <section className="map-card glass-panel" aria-label={`Map of ${region.name}`}>
               <GameMap
                 key={mapMode}
+                ref={gameMapRef}
                 region={region}
                 selectedPoint={selectedPoint}
                 result={currentResult}
