@@ -130,6 +130,7 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
         source: "satellite",
         layout: { visibility: hardVisibility },
         paint: {
+          "raster-opacity": mapMode === "hard" ? 1 : 0,
           "raster-brightness-max": 0.76,
           "raster-contrast": 0.16,
           "raster-saturation": -0.12,
@@ -142,6 +143,7 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
         source: "streets",
         layout: { visibility: easyVisibility },
         paint: {
+          "raster-opacity": mapMode === "easy" ? 1 : 0,
           "raster-brightness-max": 0.64,
           "raster-saturation": -0.9,
           "raster-contrast": -0.05,
@@ -319,13 +321,39 @@ function focusRegion(
   });
   const fittedZoom = fittedCamera?.zoom ?? 1.5;
 
-  map.flyTo({
+  map.easeTo({
     center: view.center,
     zoom: Math.max(0.45, Math.min(4.2, fittedZoom - 0.75)),
     bearing: 0,
     pitch: 0,
     duration
   });
+}
+
+function createProjectedRegionPath(
+  map: MapLibreMap,
+  region: Region
+): string {
+  const polygons =
+    region.geometry.geometry.type === "Polygon"
+      ? [region.geometry.geometry.coordinates]
+      : region.geometry.geometry.coordinates;
+
+  return polygons
+    .flatMap((polygon) =>
+      polygon.map((ring) =>
+        ring
+          .map(([longitude, latitude], index) => {
+            const projected = map.project([longitude, latitude]);
+            return `${index === 0 ? "M" : "L"}${projected.x.toFixed(
+              1
+            )},${projected.y.toFixed(1)}`;
+          })
+          .join(" ")
+          .concat(" Z")
+      )
+    )
+    .join(" ");
 }
 
 function createMarkerElement(
@@ -349,6 +377,7 @@ export default function GameMap({
 }: GameMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const regionOverlayRef = useRef<SVGPathElement | null>(null);
   const guessMarkerRef = useRef<maplibregl.Marker | null>(null);
   const centerMarkerRef = useRef<maplibregl.Marker | null>(null);
   const regionRef = useRef(region);
@@ -382,9 +411,20 @@ export default function GameMap({
     );
     map.getCanvas().style.cursor = "crosshair";
 
+    const updateRegionOverlay = () => {
+      if (!regionOverlayRef.current) return;
+      regionOverlayRef.current.setAttribute(
+        "d",
+        createProjectedRegionPath(map, regionRef.current)
+      );
+    };
+
     map.on("load", () => {
       setMapReady(true);
+      updateRegionOverlay();
     });
+    map.on("render", updateRegionOverlay);
+    map.on("resize", updateRegionOverlay);
 
     map.on("click", (event: MapMouseEvent) => {
       if (resultRef.current) return;
@@ -448,6 +488,16 @@ export default function GameMap({
       "fill-opacity",
       mapMode === "hard" ? 0.66 : 0.58
     );
+    map.setPaintProperty(
+      "satellite",
+      "raster-opacity",
+      mapMode === "hard" ? 1 : 0
+    );
+    map.setPaintProperty(
+      "streets",
+      "raster-opacity",
+      mapMode === "easy" ? 1 : 0
+    );
   }, [mapMode, mapReady]);
 
   useEffect(() => {
@@ -502,6 +552,9 @@ export default function GameMap({
   return (
     <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>
       <div ref={containerRef} className="globe-map" aria-label="Interactive globe" />
+      <svg className="globe-region-overlay" aria-hidden="true">
+        <path ref={regionOverlayRef} />
+      </svg>
       {!result && (
         <div className="map-instruction" aria-live="polite">
           {selectedPoint

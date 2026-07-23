@@ -170,6 +170,7 @@ export default function Game() {
 
             <section className="map-card glass-panel" aria-label={`Map of ${region.name}`}>
               <GameMap
+                key={mapMode}
                 region={region}
                 selectedPoint={selectedPoint}
                 result={currentResult}

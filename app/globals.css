@@ -401,6 +401,28 @@ button:focus-visible {
   outline: none;
 }
 
+.globe-region-overlay {
+  height: 100%;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  position: absolute;
+  width: 100%;
+  z-index: 4;
+}
+
+.globe-region-overlay path {
+  fill: rgba(33, 217, 139, 0.42);
+  fill-rule: evenodd;
+  filter:
+    drop-shadow(0 0 5px rgba(255, 212, 71, 1))
+    drop-shadow(0 0 11px rgba(255, 212, 71, 0.82));
+  stroke: var(--yellow);
+  stroke-linejoin: round;
+  stroke-width: 5;
+  vector-effect: non-scaling-stroke;
+}
+
 .maplibregl-ctrl-bottom-right {
   bottom: 0.2rem;
   right: 0.2rem;
