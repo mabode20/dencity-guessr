@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postbuild": "node scripts/prepare-static-build.mjs",
     "start": "next start",
     "generate:data": "node scripts/generate-game-data.mjs",
     "typecheck": "tsc --noEmit"
