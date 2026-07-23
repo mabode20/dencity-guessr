@@ -1,19 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import * as maplibregl from "maplibre-gl";
 import {
-  CircleMarker,
-  GeoJSON,
-  MapContainer,
-  Polyline,
-  TileLayer,
-  Tooltip,
-  useMap,
-  useMapEvents
-} from "react-leaflet";
-import type { GeoJSON as LeafletGeoJSON, LatLngBoundsExpression } from "leaflet";
-import L from "leaflet";
-import type { FeatureCollection, Geometry } from "geojson";
+  type GeoJSONSource,
+  type LngLatBoundsLike,
+  type Map as MapLibreMap,
+  type MapMouseEvent,
+  type StyleSpecification
+} from "maplibre-gl";
+import type {
+  Feature,
+  FeatureCollection,
+  Geometry,
+  LineString,
+  MultiPolygon,
+  Polygon
+} from "geojson";
 import { feature as topojsonFeature } from "topojson-client";
 import countriesTopology from "world-atlas/countries-110m.json";
 import type { Guess, Region } from "@/lib/game";
@@ -34,84 +37,200 @@ const countryOutlines = topojsonFeature(
   countriesTopology.objects.countries as never
 ) as unknown as FeatureCollection<Geometry>;
 
-function MapController({ region }: { region: Region }) {
-  const map = useMap();
-  const regionLayer = useRef<LeafletGeoJSON | null>(null);
+const emptyLine: FeatureCollection<LineString> = {
+  type: "FeatureCollection",
+  features: []
+};
 
-  useEffect(() => {
-    if (!regionLayer.current) return;
+function createOutsideMask(region: Region): Feature<Polygon> {
+  const regionRing =
+    region.geometry.geometry.type === "Polygon"
+      ? region.geometry.geometry.coordinates[0]
+      : region.geometry.geometry.coordinates[0][0];
 
-    const bounds = regionLayer.current.getBounds();
-    if (bounds.isValid()) {
-      map.fitBounds(bounds.pad(0.13), {
-        animate: true,
-        duration: 0.65,
-        maxZoom: 7
-      });
+  return {
+    type: "Feature",
+    properties: {},
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [
+          [-180, -85],
+          [180, -85],
+          [180, 85],
+          [-180, 85],
+          [-180, -85]
+        ],
+        [...regionRing].reverse()
+      ]
     }
-  }, [map, region]);
-
-  return (
-    <GeoJSON
-      key={region.id}
-      ref={regionLayer}
-      data={region.geometry}
-      interactive={false}
-      style={{
-        color: "#ffd447",
-        weight: 4,
-        opacity: 1,
-        fillColor: "#17b978",
-        fillOpacity: 0.28,
-        dashArray: "1 8",
-        lineCap: "round"
-      }}
-    />
-  );
+  };
 }
 
-function GuessPicker({
-  region,
-  disabled,
-  onSelect
-}: {
-  region: Region;
-  disabled: boolean;
-  onSelect: (point: [number, number]) => void;
-}) {
-  useMapEvents({
-    click(event) {
-      if (disabled) return;
+function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification {
+  const hardVisibility = mapMode === "hard" ? "visible" : "none";
+  const easyVisibility = mapMode === "easy" ? "visible" : "none";
 
-      const leafletPolygon = L.geoJSON(region.geometry);
-      const point = L.latLng(event.latlng.lat, event.latlng.lng);
-      let isInside = false;
-
-      leafletPolygon.eachLayer((layer) => {
-        if ("getLatLngs" in layer && pointInLayer(point, layer as L.Polygon)) {
-          isInside = true;
+  return {
+    version: 8,
+    projection: { type: "globe" },
+    sky: {
+      "atmosphere-blend": [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        0,
+        1,
+        5,
+        0.65,
+        7,
+        0
+      ]
+    },
+    sources: {
+      satellite: {
+        type: "raster",
+        tiles: [
+          "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg"
+        ],
+        tileSize: 256,
+        maxzoom: 14,
+        attribution:
+          '<a href="https://cloudless.eox.at/">EOxCloudless</a> by EOX IT Services GmbH (modified Copernicus Sentinel data 2020)'
+      },
+      streets: {
+        type: "raster",
+        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+      },
+      countries: {
+        type: "geojson",
+        data: countryOutlines
+      },
+      outside: {
+        type: "geojson",
+        data: createOutsideMask(region)
+      },
+      region: {
+        type: "geojson",
+        data: region.geometry
+      },
+      resultLine: {
+        type: "geojson",
+        data: emptyLine
+      }
+    },
+    layers: [
+      {
+        id: "satellite",
+        type: "raster",
+        source: "satellite",
+        layout: { visibility: hardVisibility },
+        paint: {
+          "raster-brightness-max": 0.76,
+          "raster-contrast": 0.16,
+          "raster-saturation": -0.12,
+          "raster-fade-duration": 180
         }
-      });
-
-      if (isInside) onSelect([event.latlng.lat, event.latlng.lng]);
-    }
-  });
-
-  return null;
+      },
+      {
+        id: "streets",
+        type: "raster",
+        source: "streets",
+        layout: { visibility: easyVisibility },
+        paint: {
+          "raster-brightness-max": 0.64,
+          "raster-saturation": -0.9,
+          "raster-contrast": -0.05,
+          "raster-fade-duration": 180
+        }
+      },
+      {
+        id: "countries-fill",
+        type: "fill",
+        source: "countries",
+        paint: {
+          "fill-color": "#1d2430",
+          "fill-opacity": mapMode === "hard" ? 0.08 : 0.16
+        }
+      },
+      {
+        id: "countries-line",
+        type: "line",
+        source: "countries",
+        paint: {
+          "line-color": "rgba(255, 249, 236, 0.64)",
+          "line-width": 1,
+          "line-opacity": 0.88
+        }
+      },
+      {
+        id: "outside-mask",
+        type: "fill",
+        source: "outside",
+        paint: {
+          "fill-color": "#353b47",
+          "fill-opacity": mapMode === "hard" ? 0.52 : 0.46
+        }
+      },
+      {
+        id: "region-fill",
+        type: "fill",
+        source: "region",
+        paint: {
+          "fill-color": "#17b978",
+          "fill-opacity": 0.2
+        }
+      },
+      {
+        id: "region-line",
+        type: "line",
+        source: "region",
+        paint: {
+          "line-color": "#ffd447",
+          "line-width": 4,
+          "line-opacity": 1,
+          "line-dasharray": [0.5, 2]
+        }
+      },
+      {
+        id: "result-line",
+        type: "line",
+        source: "resultLine",
+        paint: {
+          "line-color": "#fff9ec",
+          "line-width": 3,
+          "line-opacity": 0.9,
+          "line-dasharray": [2, 3]
+        }
+      }
+    ]
+  };
 }
 
-function pointInRing(point: L.LatLng, ring: L.LatLng[]): boolean {
+function pointInRing(
+  point: [number, number],
+  ring: number[][]
+): boolean {
   let inside = false;
 
-  for (let current = 0, previous = ring.length - 1; current < ring.length; previous = current++) {
-    const currentPoint = ring[current];
-    const previousPoint = ring[previous];
+  for (
+    let current = 0, previous = ring.length - 1;
+    current < ring.length;
+    previous = current, current += 1
+  ) {
+    const [currentLongitude, currentLatitude] = ring[current];
+    const [previousLongitude, previousLatitude] = ring[previous];
     const intersects =
-      currentPoint.lat > point.lat !== previousPoint.lat > point.lat &&
-      point.lng <
-        ((previousPoint.lng - currentPoint.lng) * (point.lat - currentPoint.lat)) /
-          (previousPoint.lat - currentPoint.lat) +
-          currentPoint.lng;
+      currentLatitude > point[1] !== previousLatitude > point[1] &&
+      point[0] <
+        ((previousLongitude - currentLongitude) *
+          (point[1] - currentLatitude)) /
+          (previousLatitude - currentLatitude) +
+          currentLongitude;
 
     if (intersects) inside = !inside;
   }
@@ -119,33 +238,61 @@ function pointInRing(point: L.LatLng, ring: L.LatLng[]): boolean {
   return inside;
 }
 
-function pointInNestedRings(point: L.LatLng, rings: unknown): boolean {
-  if (!Array.isArray(rings) || rings.length === 0) return false;
+function pointInPolygon(
+  point: [number, number],
+  polygon: number[][][]
+): boolean {
+  const [outerRing, ...holes] = polygon;
+  return (
+    pointInRing(point, outerRing) &&
+    !holes.some((hole) => pointInRing(point, hole))
+  );
+}
 
-  if (rings[0] instanceof L.LatLng) {
-    return pointInRing(point, rings as L.LatLng[]);
+function pointInGeometry(
+  point: [number, number],
+  geometry: Polygon | MultiPolygon
+): boolean {
+  if (geometry.type === "Polygon") {
+    return pointInPolygon(point, geometry.coordinates);
   }
 
-  const nestedRings = rings as unknown[];
+  return geometry.coordinates.some((polygon) =>
+    pointInPolygon(point, polygon)
+  );
+}
 
-  if (
-    Array.isArray(nestedRings[0]) &&
-    (nestedRings[0] as unknown[])[0] instanceof L.LatLng
-  ) {
-    const polygonRings = nestedRings as L.LatLng[][];
-    const [outerRing, ...holes] = polygonRings;
+function getRegionBounds(region: Region): LngLatBoundsLike {
+  const positions: number[][] = [];
 
-    return (
-      pointInRing(point, outerRing) &&
-      !holes.some((hole) => pointInRing(point, hole))
+  if (region.geometry.geometry.type === "Polygon") {
+    region.geometry.geometry.coordinates.forEach((ring) =>
+      positions.push(...ring)
+    );
+  } else {
+    region.geometry.geometry.coordinates.forEach((polygon) =>
+      polygon.forEach((ring) => positions.push(...ring))
     );
   }
 
-  return nestedRings.some((ring) => pointInNestedRings(point, ring));
+  const longitudes = positions.map(([longitude]) => longitude);
+  const latitudes = positions.map(([, latitude]) => latitude);
+
+  return [
+    [Math.min(...longitudes), Math.min(...latitudes)],
+    [Math.max(...longitudes), Math.max(...latitudes)]
+  ];
 }
 
-function pointInLayer(point: L.LatLng, layer: L.Polygon): boolean {
-  return pointInNestedRings(point, layer.getLatLngs());
+function createMarkerElement(
+  kind: "guess" | "center",
+  label: string
+): HTMLDivElement {
+  const element = document.createElement("div");
+  element.className = `globe-marker ${kind}`;
+  element.setAttribute("aria-label", label);
+  element.innerHTML = `<span aria-hidden="true"></span><small>${label}</small>`;
+  return element;
 }
 
 export default function GameMap({
@@ -156,94 +303,175 @@ export default function GameMap({
   onSelect,
   onMapModeChange
 }: GameMapProps) {
-  const initialBounds = useMemo<LatLngBoundsExpression>(
-    () => [
-      [-55, -120],
-      [70, 120]
-    ],
-    []
-  );
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const guessMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const centerMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const regionRef = useRef(region);
+  const resultRef = useRef(result);
+  const onSelectRef = useRef(onSelect);
+  const [mapReady, setMapReady] = useState(false);
+
+  regionRef.current = region;
+  resultRef.current = result;
+  onSelectRef.current = onSelect;
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: createGlobeStyle(regionRef.current, mapMode),
+      center: [regionRef.current.center[1], regionRef.current.center[0]],
+      zoom: 1.3,
+      minZoom: 0,
+      maxZoom: 8,
+      pitch: 0,
+      attributionControl: false,
+      renderWorldCopies: false,
+      canvasContextAttributes: { antialias: true }
+    });
+
+    map.addControl(
+      new maplibregl.AttributionControl({ compact: true }),
+      "bottom-right"
+    );
+    map.getCanvas().style.cursor = "crosshair";
+
+    map.on("load", () => {
+      setMapReady(true);
+      map.fitBounds(getRegionBounds(regionRef.current), {
+        padding: 56,
+        maxZoom: 5,
+        duration: 700
+      });
+    });
+
+    map.on("click", (event: MapMouseEvent) => {
+      if (resultRef.current) return;
+
+      const point: [number, number] = [
+        event.lngLat.lng,
+        event.lngLat.lat
+      ];
+
+      if (pointInGeometry(point, regionRef.current.geometry.geometry)) {
+        onSelectRef.current([event.lngLat.lat, event.lngLat.lng]);
+      }
+    });
+
+    const resizeObserver = new ResizeObserver(() => map.resize());
+    resizeObserver.observe(containerRef.current);
+    mapRef.current = map;
+
+    return () => {
+      resizeObserver.disconnect();
+      guessMarkerRef.current?.remove();
+      centerMarkerRef.current?.remove();
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    (map.getSource("region") as GeoJSONSource).setData(region.geometry);
+    (map.getSource("outside") as GeoJSONSource).setData(
+      createOutsideMask(region)
+    );
+    (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
+    map.fitBounds(getRegionBounds(region), {
+      padding: 56,
+      maxZoom: 5,
+      duration: 700
+    });
+  }, [mapReady, region]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    map.setLayoutProperty(
+      "satellite",
+      "visibility",
+      mapMode === "hard" ? "visible" : "none"
+    );
+    map.setLayoutProperty(
+      "streets",
+      "visibility",
+      mapMode === "easy" ? "visible" : "none"
+    );
+    map.setPaintProperty(
+      "countries-fill",
+      "fill-opacity",
+      mapMode === "hard" ? 0.08 : 0.16
+    );
+    map.setPaintProperty(
+      "outside-mask",
+      "fill-opacity",
+      mapMode === "hard" ? 0.52 : 0.46
+    );
+  }, [mapMode, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    guessMarkerRef.current?.remove();
+    guessMarkerRef.current = null;
+
+    if (selectedPoint) {
+      guessMarkerRef.current = new maplibregl.Marker({
+        element: createMarkerElement("guess", "Your guess"),
+        anchor: "center"
+      })
+        .setLngLat([selectedPoint[1], selectedPoint[0]])
+        .addTo(map);
+    }
+  }, [mapReady, selectedPoint]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    centerMarkerRef.current?.remove();
+    centerMarkerRef.current = null;
+
+    if (result) {
+      centerMarkerRef.current = new maplibregl.Marker({
+        element: createMarkerElement("center", "Population center"),
+        anchor: "center"
+      })
+        .setLngLat([region.center[1], region.center[0]])
+        .addTo(map);
+
+      const line: Feature<LineString> = {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [result.point[1], result.point[0]],
+            [region.center[1], region.center[0]]
+          ]
+        }
+      };
+      (map.getSource("resultLine") as GeoJSONSource).setData(line);
+    } else {
+      (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
+    }
+  }, [mapReady, region, result]);
 
   return (
-    <div className={`map-wrap ${result ? "revealed" : ""}`}>
-      <MapContainer
-        bounds={initialBounds}
-        minZoom={2}
-        maxZoom={10}
-        zoomControl={false}
-        attributionControl
-        worldCopyJump
-      >
-        {mapMode === "easy" ? (
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            className="muted-map-tiles"
-          />
-        ) : (
-          <GeoJSON
-            data={countryOutlines}
-            interactive={false}
-            style={{
-              color: "rgba(255, 249, 236, 0.56)",
-              weight: 1,
-              opacity: 0.9,
-              fillColor: "#4b5261",
-              fillOpacity: 0.72
-            }}
-          />
-        )}
-        <MapController region={region} />
-        <GuessPicker region={region} disabled={Boolean(result)} onSelect={onSelect} />
-
-        {selectedPoint && (
-          <CircleMarker
-            center={selectedPoint}
-            radius={9}
-            pathOptions={{
-              color: "#ffffff",
-              weight: 3,
-              fillColor: "#2f6df6",
-              fillOpacity: 1
-            }}
-          >
-            <Tooltip direction="top" offset={[0, -8]} permanent={Boolean(result)}>
-              Your guess
-            </Tooltip>
-          </CircleMarker>
-        )}
-
-        {result && (
-          <>
-            <Polyline
-              positions={[result.point, region.center]}
-              pathOptions={{
-                color: "#fff9ec",
-                weight: 3,
-                opacity: 0.9,
-                dashArray: "6 10"
-              }}
-            />
-            <CircleMarker
-              center={region.center}
-              radius={10}
-              pathOptions={{
-                color: "#202431",
-                weight: 3,
-                fillColor: "#ffd447",
-                fillOpacity: 1
-              }}
-            >
-              <Tooltip direction="top" offset={[0, -8]} permanent>
-                Population center
-              </Tooltip>
-            </CircleMarker>
-          </>
-        )}
-      </MapContainer>
+    <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>
+      <div ref={containerRef} className="globe-map" aria-label="Interactive globe" />
       {!result && (
         <div className="map-instruction" aria-live="polite">
-          {selectedPoint ? "Tap elsewhere to adjust your guess" : "Tap inside the highlighted region"}
+          {selectedPoint
+            ? "Drag to spin · Tap elsewhere to adjust"
+            : "Drag to spin · Tap inside the highlighted region"}
         </div>
       )}
       <div className="map-mode-toggle" aria-label="Map difficulty">
@@ -254,7 +482,7 @@ export default function GameMap({
           onClick={() => onMapModeChange("hard")}
         >
           Hard
-          <small>Outlines</small>
+          <small>Satellite</small>
         </button>
         <button
           type="button"

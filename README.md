@@ -17,7 +17,7 @@ Then open `http://localhost:3000`.
 ## Data methodology
 
 The MVP includes 200 deterministic, irregular regions distributed around the
-globe. Their areas range from 100,000 to 10,000,000 km². Each target is the
+globe. Their areas range from 100,000 to 10,000,000 km2. Each target is the
 population-weighted geographic center of the 2020 GHS-POP R2023A 1 km raster
 cells inside the region. Candidate regions must contain population and have an
 estimated land fraction of at least 58%.
@@ -30,7 +30,8 @@ The raw GeoTIFF is intentionally ignored by Git. Download
 npm run generate:data
 ```
 
-Hard mode draws only country outlines from Natural Earth via `world-atlas`.
-Easy mode adds OpenStreetMap tiles, including city and place labels. Visual
-direction and interaction patterns are based on
+The game map uses MapLibre GL's interactive globe projection. Hard mode combines
+Natural Earth country outlines with an unlabeled 2020 EOxCloudless Sentinel-2
+satellite mosaic. Easy mode uses OpenStreetMap tiles, including city and place
+labels. Visual direction and interaction patterns are based on
 [Route Runner](https://github.com/mabode20/route-runner).

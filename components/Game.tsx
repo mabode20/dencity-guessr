@@ -240,9 +240,10 @@ export default function Game() {
               worth up to 1,000 points, and closer guesses earn more points.
             </p>
             <p>
-              Hard mode is the default: it shows country outlines but no cities,
-              giving you fewer location clues. Easy mode adds cities and other map
-              labels. You can switch modes at any time using the control on the map.
+              Hard mode is the default: it shows unlabeled satellite imagery and
+              country outlines, but no city names. Easy mode uses a labeled map
+              with cities and other place clues. Drag the globe to spin it, and
+              switch modes at any time using the control on the map.
             </p>
           </div>
           <button className="primary-button full-button" onClick={() => setShowHowTo(false)}>
@@ -269,7 +270,12 @@ export default function Game() {
             <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">
               Natural Earth
             </a>{" "}
-            and the map comes from{" "}
+            satellite imagery comes from{" "}
+            <a href="https://cloudless.eox.at/" target="_blank" rel="noreferrer">
+              EOxCloudless
+            </a>{" "}
+            using modified Copernicus Sentinel data from 2020. The labeled map
+            comes from{" "}
             <a href="https://www.openstreetmap.org/" target="_blank" rel="noreferrer">
               OpenStreetMap
             </a>.

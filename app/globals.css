@@ -398,7 +398,8 @@ button:focus-visible {
 }
 
 .map-wrap,
-.leaflet-container {
+.globe-map,
+.maplibregl-map {
   height: 100%;
   min-height: 0;
   width: 100%;
@@ -410,31 +411,64 @@ button:focus-visible {
   position: relative;
 }
 
-.leaflet-container {
-  background: #68727b;
+.globe-map {
+  background:
+    radial-gradient(circle at 50% 48%, #22445c 0, #101a29 43%, #05080f 68%);
   cursor: crosshair;
   font-family: inherit;
 }
 
-.muted-map-tiles {
-  filter: grayscale(1) contrast(0.82) brightness(0.58) sepia(0.12);
+.maplibregl-canvas {
+  outline: none;
 }
 
-.revealed .muted-map-tiles {
-  filter: grayscale(0.7) contrast(0.88) brightness(0.64);
+.maplibregl-ctrl-bottom-right {
+  bottom: 0.2rem;
+  right: 0.2rem;
 }
 
-.leaflet-control-attribution {
+.maplibregl-ctrl-attrib {
   background: rgba(32, 36, 49, 0.78) !important;
   color: rgba(255, 255, 255, 0.7);
   font-size: 9px !important;
 }
 
-.leaflet-control-attribution a {
+.maplibregl-ctrl-attrib a {
   color: white;
 }
 
-.leaflet-tooltip {
+.maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+}
+
+.globe-marker {
+  display: grid;
+  height: 24px;
+  place-items: center;
+  position: relative;
+  width: 24px;
+}
+
+.globe-marker > span {
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+  height: 18px;
+  width: 18px;
+}
+
+.globe-marker.guess > span {
+  background: #2f6df6;
+}
+
+.globe-marker.center > span {
+  background: var(--yellow);
+  border-color: var(--road);
+  height: 20px;
+  width: 20px;
+}
+
+.globe-marker small {
   background: var(--road);
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 8px;
@@ -442,11 +476,19 @@ button:focus-visible {
   color: white;
   font-size: 0.68rem;
   font-weight: 850;
+  left: 50%;
+  opacity: 0;
   padding: 0.35rem 0.5rem;
+  pointer-events: none;
+  position: absolute;
+  top: -0.55rem;
+  transform: translate(-50%, -100%);
+  transition: opacity 160ms ease;
+  white-space: nowrap;
 }
 
-.leaflet-tooltip-top::before {
-  border-top-color: var(--road);
+.revealed .globe-marker small {
+  opacity: 1;
 }
 
 .map-instruction {
@@ -779,7 +821,8 @@ button:focus-visible {
   }
 
   .map-wrap,
-  .leaflet-container {
+  .globe-map,
+  .maplibregl-map {
     min-height: 0;
   }
 
@@ -841,7 +884,8 @@ button:focus-visible {
   }
 
   .map-wrap,
-  .leaflet-container {
+  .globe-map,
+  .maplibregl-map {
     min-height: 0;
   }
 
