@@ -7,3 +7,4 @@ out
 .open-next
 dist
 *.tsbuildinfo
+data/raw/

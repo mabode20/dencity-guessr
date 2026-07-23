@@ -1,7 +1,7 @@
 # Dencity Guessr
 
 Dencity Guessr is a five-round geography game. Each round highlights a random
-country and asks the player to place the point where they think that country's
+region and asks the player to place the point where they think that region's
 population balances. A distance-scaled score awards up to 1,000 points per
 round.
 
@@ -16,22 +16,21 @@ Then open `http://localhost:3000`.
 
 ## Data methodology
 
-The MVP includes 147 playable country regions. Targets are generated as
-population-weighted spherical centroids from populated places with at least
-15,000 residents in the GeoNames export. Country boundaries are the Natural
-Earth 1:110m dataset distributed through `world-atlas`.
+The MVP includes 200 deterministic, irregular regions distributed around the
+globe. Their areas range from 100,000 to 10,000,000 km². Each target is the
+population-weighted geographic center of the 2020 GHS-POP R2023A 1 km raster
+cells inside the region. Candidate regions must contain population and have an
+estimated land fraction of at least 58%.
 
-This is a globally consistent settlement-based approximation. A later
-production iteration should replace it with a gridded population surface such
-as WorldPop or GHSL for full land-area coverage and census-calibrated weights.
-
-To rebuild the generated dataset, point `GEONAMES_CITIES_PATH` to a parsed
-GeoNames cities JSON file and run:
+The raw GeoTIFF is intentionally ignored by Git. Download
+`GHS_POP_E2020_GLOBE_R2023A_54009_1000_V1_0.tif` into
+`data/raw/GHS_POP_E2020_1KM/`, then rebuild the generated catalogue with:
 
 ```bash
 npm run generate:data
 ```
 
-Map tiles and attribution are provided by OpenStreetMap. Visual direction and
-interaction patterns are based on
+Hard mode draws only country outlines from Natural Earth via `world-atlas`.
+Easy mode adds OpenStreetMap tiles, including city and place labels. Visual
+direction and interaction patterns are based on
 [Route Runner](https://github.com/mabode20/route-runner).

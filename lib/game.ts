@@ -1,6 +1,6 @@
 import type { Feature, MultiPolygon, Polygon } from "geojson";
 
-export type CountryGeometry = Feature<Polygon | MultiPolygon, {
+export type RegionGeometry = Feature<Polygon | MultiPolygon, {
   name: string;
 }>;
 
@@ -11,7 +11,11 @@ export type Region = {
   center: [number, number];
   sampledPopulation: number;
   settlementCount: number;
-  geometry: CountryGeometry;
+  areaKm2: number;
+  landFraction: number;
+  epoch: number;
+  resolutionMeters: number;
+  geometry: RegionGeometry;
 };
 
 export type Guess = {

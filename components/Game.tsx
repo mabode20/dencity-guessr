@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import GameMap from "@/components/GameMap";
+import GameMap, { type MapMode } from "@/components/GameMap";
 import gameData from "@/data/game-data.json";
 import {
   formatDistance,
@@ -28,6 +28,7 @@ export default function Game() {
   const [results, setResults] = useState<RoundResult[]>([]);
   const [showHowTo, setShowHowTo] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
+  const [mapMode, setMapMode] = useState<MapMode>("hard");
 
   const region = rounds[roundIndex];
   const totalScore = useMemo(
@@ -44,6 +45,7 @@ export default function Game() {
     setScreen("playing");
     setShowHowTo(false);
     setShowAbout(false);
+    setMapMode("hard");
   }
 
   function submitGuess() {
@@ -96,7 +98,7 @@ export default function Game() {
             </button>
           </div>
           <div className="hero-meta" aria-label="Game details">
-            <span><b>{allRegions.length}</b> countries</span>
+            <span><b>{allRegions.length}</b> regions</span>
             <span><b>5</b> rounds</span>
             <span><b>5,000</b> points</span>
           </div>
@@ -155,7 +157,7 @@ export default function Game() {
               <div className="prompt-actions">
                 {currentResult ? (
                   <button className="primary-button full-button" onClick={continueGame}>
-                    {roundIndex === ROUND_COUNT - 1 ? "See final score" : "Next country"}
+                    {roundIndex === ROUND_COUNT - 1 ? "See final score" : "Next region"}
                     <span aria-hidden="true">→</span>
                   </button>
                 ) : (
@@ -176,7 +178,9 @@ export default function Game() {
                 region={region}
                 selectedPoint={selectedPoint}
                 result={currentResult}
+                mapMode={mapMode}
                 onSelect={setSelectedPoint}
+                onMapModeChange={setMapMode}
               />
             </section>
           </div>
@@ -218,7 +222,7 @@ export default function Game() {
 
       <footer className="site-footer">
         <button onClick={() => setShowAbout(true)}>About the data</button>
-        <span>Built with GeoNames + Natural Earth</span>
+        <span>Population data: GHSL, European Commission JRC</span>
       </footer>
 
       {showHowTo && (
@@ -227,13 +231,18 @@ export default function Game() {
           <div className="how-explanation">
             <p>
               Population density is uneven. In this example, brighter colors show
-              where more people live across the United States. The population
-              center is the point where all of those people would balance on the map.
+              where more people live. The population center is the point where all
+              of those people would balance on the map.
             </p>
             <p>
               In each round, select where you think the population center of the
               highlighted region is located. There are five rounds. Each round is
               worth up to 1,000 points, and closer guesses earn more points.
+            </p>
+            <p>
+              Hard mode is the default: it shows country outlines but no cities,
+              giving you fewer location clues. Easy mode adds cities and other map
+              labels. You can switch modes at any time using the control on the map.
             </p>
           </div>
           <button className="primary-button full-button" onClick={() => setShowHowTo(false)}>
@@ -245,12 +254,18 @@ export default function Game() {
       {showAbout && (
         <Modal title="About the data" onClose={() => setShowAbout(false)}>
           <p className="modal-copy">
-            This MVP calculates each target as the population-weighted spherical
-            centroid of populated places with at least 15,000 residents in the
-            <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">
-              GeoNames
+            Population targets are calculated from the 2020 resident-population
+            grid in{" "}
+            <a
+              href="https://doi.org/10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE"
+              target="_blank"
+              rel="noreferrer"
+            >
+              GHS-POP R2023A
             </a>{" "}
-            dataset. Country outlines come from{" "}
+            at 1 km resolution. Each target is the population-weighted center of
+            every GHSL raster cell inside its generated region. Country outlines
+            come from{" "}
             <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">
               Natural Earth
             </a>{" "}
@@ -260,8 +275,9 @@ export default function Game() {
             </a>.
           </p>
           <p className="modal-note">
-            It is a fast, globally consistent settlement-based approximation—not
-            yet a full gridded-population census model.
+            Source: Schiavina, Freire, Carioli &amp; MacManus, GHS-POP R2023A,
+            European Commission, Joint Research Centre. The game transforms and
+            simplifies the source data into playable regions.
           </p>
         </Modal>
       )}
@@ -275,10 +291,10 @@ function DensityExample() {
       <svg
         viewBox="0 0 640 360"
         role="img"
-        aria-label="Illustrative population density map of the contiguous United States with its population center marked in Missouri"
+        aria-label="Illustrative region with a population-density gradient and its population center marked"
       >
         <defs>
-          <clipPath id="us-density-clip">
+          <clipPath id="example-density-clip">
             <path d="M82 91 137 72 198 79 249 65 302 80 354 71 407 80 454 75 492 95 535 99 558 123 548 149 566 171 549 193 523 198 510 225 491 251 465 263 443 245 417 235 393 213 363 220 338 210 313 226 283 218 256 232 224 218 193 222 169 205 142 198 123 174 99 164 94 139 72 123Z" />
           </clipPath>
           <radialGradient id="density-east">
@@ -298,7 +314,7 @@ function DensityExample() {
           </linearGradient>
         </defs>
 
-        <g clipPath="url(#us-density-clip)">
+        <g clipPath="url(#example-density-clip)">
           <rect x="60" y="55" width="520" height="220" fill="url(#density-base)" />
           <circle cx="489" cy="129" r="130" fill="url(#density-east)" />
           <circle cx="520" cy="122" r="54" fill="url(#density-city)" />
@@ -332,7 +348,7 @@ function DensityExample() {
           <text x="232" y="34" textAnchor="end" fill="#fff9ec" fontSize="13">Higher density</text>
         </g>
       </svg>
-      <figcaption>Illustrative United States population density</figcaption>
+      <figcaption>Illustrative population density—not a real region</figcaption>
     </figure>
   );
 }

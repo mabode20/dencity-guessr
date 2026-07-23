@@ -13,14 +13,26 @@ import {
 } from "react-leaflet";
 import type { GeoJSON as LeafletGeoJSON, LatLngBoundsExpression } from "leaflet";
 import L from "leaflet";
+import type { FeatureCollection, Geometry } from "geojson";
+import { feature as topojsonFeature } from "topojson-client";
+import countriesTopology from "world-atlas/countries-110m.json";
 import type { Guess, Region } from "@/lib/game";
+
+export type MapMode = "hard" | "easy";
 
 type GameMapProps = {
   region: Region;
   selectedPoint: [number, number] | null;
   result: Guess | null;
+  mapMode: MapMode;
   onSelect: (point: [number, number]) => void;
+  onMapModeChange: (mode: MapMode) => void;
 };
+
+const countryOutlines = topojsonFeature(
+  countriesTopology as never,
+  countriesTopology.objects.countries as never
+) as unknown as FeatureCollection<Geometry>;
 
 function MapController({ region }: { region: Region }) {
   const map = useMap();
@@ -140,7 +152,9 @@ export default function GameMap({
   region,
   selectedPoint,
   result,
-  onSelect
+  mapMode,
+  onSelect,
+  onMapModeChange
 }: GameMapProps) {
   const initialBounds = useMemo<LatLngBoundsExpression>(
     () => [
@@ -160,11 +174,25 @@ export default function GameMap({
         attributionControl
         worldCopyJump
       >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          className="muted-map-tiles"
-        />
+        {mapMode === "easy" ? (
+          <TileLayer
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            className="muted-map-tiles"
+          />
+        ) : (
+          <GeoJSON
+            data={countryOutlines}
+            interactive={false}
+            style={{
+              color: "rgba(255, 249, 236, 0.56)",
+              weight: 1,
+              opacity: 0.9,
+              fillColor: "#4b5261",
+              fillOpacity: 0.72
+            }}
+          />
+        )}
         <MapController region={region} />
         <GuessPicker region={region} disabled={Boolean(result)} onSelect={onSelect} />
 
@@ -215,9 +243,29 @@ export default function GameMap({
       </MapContainer>
       {!result && (
         <div className="map-instruction" aria-live="polite">
-          {selectedPoint ? "Tap elsewhere to adjust your guess" : "Tap inside the highlighted country"}
+          {selectedPoint ? "Tap elsewhere to adjust your guess" : "Tap inside the highlighted region"}
         </div>
       )}
+      <div className="map-mode-toggle" aria-label="Map difficulty">
+        <button
+          type="button"
+          className={mapMode === "hard" ? "active" : ""}
+          aria-pressed={mapMode === "hard"}
+          onClick={() => onMapModeChange("hard")}
+        >
+          Hard
+          <small>Outlines</small>
+        </button>
+        <button
+          type="button"
+          className={mapMode === "easy" ? "active" : ""}
+          aria-pressed={mapMode === "easy"}
+          onClick={() => onMapModeChange("easy")}
+        >
+          Easy
+          <small>Cities</small>
+        </button>
+      </div>
     </div>
   );
 }

@@ -468,6 +468,55 @@ button:focus-visible {
   z-index: 500;
 }
 
+.map-mode-toggle {
+  backdrop-filter: blur(12px);
+  background: rgba(32, 36, 49, 0.9);
+  border: 1px solid var(--road-border);
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  display: grid;
+  gap: 0.25rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0.25rem;
+  position: absolute;
+  right: 0.75rem;
+  top: 0.75rem;
+  z-index: 600;
+}
+
+.map-mode-toggle button {
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.68);
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 900;
+  line-height: 1.05;
+  min-width: 3.8rem;
+  padding: 0.5rem 0.55rem;
+  text-align: center;
+}
+
+.map-mode-toggle button small {
+  font-size: 0.52rem;
+  font-weight: 750;
+  margin-top: 0.2rem;
+  opacity: 0.75;
+}
+
+.map-mode-toggle button.active {
+  background: var(--yellow);
+  color: var(--road);
+}
+
+.map-mode-toggle button:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+
 .summary-screen {
   animation: screen-in 450ms ease both;
   display: grid;
