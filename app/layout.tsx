@@ -3,8 +3,8 @@ import "leaflet/dist/leaflet.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Pop Dense",
-  description: "Find the point where a country's population balances."
+  title: "Dencity Guessr",
+  description: "Guess the population center of a highlighted region."
 };
 
 export const viewport: Viewport = {

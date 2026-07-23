@@ -82,11 +82,10 @@ export default function Game() {
             </div>
           </div>
           <p className="eyebrow">A world population game</p>
-          <h1>Pop<br />Dense</h1>
-          <p className="hero-copy">
-            Find the invisible point where a country&apos;s population balances.
-            Five countries. Five chances to read the map.
-          </p>
+          <h1>
+            <span>Den<span className="city-accent">city</span></span>
+            <span>Guessr</span>
+          </h1>
           <div className="hero-actions">
             <button className="primary-button hero-button" onClick={startGame}>
               Play random game
@@ -109,7 +108,7 @@ export default function Game() {
           <header className="game-header">
             <button className="logo-button" onClick={goHome} aria-label="Return home">
               <span className="brand-mark"><span /></span>
-              <strong>Pop Dense</strong>
+              <strong>Den<span className="city-accent">city</span> Guessr</strong>
             </button>
             <div className="round-dots" aria-label={`Round ${roundIndex + 1} of ${ROUND_COUNT}`}>
               {Array.from({ length: ROUND_COUNT }).map((_, index) => {
@@ -145,7 +144,7 @@ export default function Game() {
                   </>
                 ) : (
                   <>
-                    <h2>Where do the people of <strong>{region.name}</strong> balance?</h2>
+                    <h2>Where is the population center of the highlighted region?</h2>
                     <p className="support-copy">
                       Place your marker inside the highlighted boundary.
                     </p>
@@ -224,11 +223,19 @@ export default function Game() {
 
       {showHowTo && (
         <Modal title="How to play" onClose={() => setShowHowTo(false)}>
-          <ol className="how-list">
-            <li><b>1</b><span><strong>Read the region</strong>We&apos;ll highlight one random country.</span></li>
-            <li><b>2</b><span><strong>Place your guess</strong>Tap where you think its population balances.</span></li>
-            <li><b>3</b><span><strong>Score the distance</strong>Closer guesses earn up to 1,000 points.</span></li>
-          </ol>
+          <DensityExample />
+          <div className="how-explanation">
+            <p>
+              Population density is uneven. In this example, brighter colors show
+              where more people live across the United States. The population
+              center is the point where all of those people would balance on the map.
+            </p>
+            <p>
+              In each round, select where you think the population center of the
+              highlighted region is located. There are five rounds. Each round is
+              worth up to 1,000 points, and closer guesses earn more points.
+            </p>
+          </div>
           <button className="primary-button full-button" onClick={() => setShowHowTo(false)}>
             Got it
           </button>
@@ -259,6 +266,74 @@ export default function Game() {
         </Modal>
       )}
     </main>
+  );
+}
+
+function DensityExample() {
+  return (
+    <figure className="density-example">
+      <svg
+        viewBox="0 0 640 360"
+        role="img"
+        aria-label="Illustrative population density map of the contiguous United States with its population center marked in Missouri"
+      >
+        <defs>
+          <clipPath id="us-density-clip">
+            <path d="M82 91 137 72 198 79 249 65 302 80 354 71 407 80 454 75 492 95 535 99 558 123 548 149 566 171 549 193 523 198 510 225 491 251 465 263 443 245 417 235 393 213 363 220 338 210 313 226 283 218 256 232 224 218 193 222 169 205 142 198 123 174 99 164 94 139 72 123Z" />
+          </clipPath>
+          <radialGradient id="density-east">
+            <stop offset="0" stopColor="#fff6a8" stopOpacity="1" />
+            <stop offset=".34" stopColor="#ff8a3d" stopOpacity=".95" />
+            <stop offset="1" stopColor="#8b3dd9" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="density-city">
+            <stop offset="0" stopColor="#fffbd1" />
+            <stop offset=".26" stopColor="#ffd447" stopOpacity=".95" />
+            <stop offset="1" stopColor="#f04f45" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id="density-base" x1="0" x2="1">
+            <stop stopColor="#26385e" />
+            <stop offset=".55" stopColor="#6d3ca7" />
+            <stop offset="1" stopColor="#b54a66" />
+          </linearGradient>
+        </defs>
+
+        <g clipPath="url(#us-density-clip)">
+          <rect x="60" y="55" width="520" height="220" fill="url(#density-base)" />
+          <circle cx="489" cy="129" r="130" fill="url(#density-east)" />
+          <circle cx="520" cy="122" r="54" fill="url(#density-city)" />
+          <circle cx="461" cy="147" r="45" fill="url(#density-city)" />
+          <circle cx="411" cy="126" r="46" fill="url(#density-city)" />
+          <circle cx="354" cy="205" r="48" fill="url(#density-city)" />
+          <circle cx="290" cy="161" r="38" fill="url(#density-city)" />
+          <circle cx="151" cy="128" r="50" fill="url(#density-city)" />
+          <circle cx="129" cy="170" r="40" fill="url(#density-city)" />
+          <circle cx="477" cy="230" r="45" fill="url(#density-city)" />
+        </g>
+        <path
+          d="M82 91 137 72 198 79 249 65 302 80 354 71 407 80 454 75 492 95 535 99 558 123 548 149 566 171 549 193 523 198 510 225 491 251 465 263 443 245 417 235 393 213 363 220 338 210 313 226 283 218 256 232 224 218 193 222 169 205 142 198 123 174 99 164 94 139 72 123Z"
+          fill="none"
+          stroke="#fff9ec"
+          strokeWidth="4"
+          strokeLinejoin="round"
+        />
+        <g className="density-center-marker" transform="translate(337 170)">
+          <circle r="14" fill="#ffd447" stroke="#202431" strokeWidth="5" />
+          <circle r="3.5" fill="#202431" />
+        </g>
+        <path d="M346 164 391 139" stroke="#fff9ec" strokeWidth="2" />
+        <rect x="387" y="111" width="152" height="36" rx="12" fill="#202431" />
+        <text x="463" y="134" textAnchor="middle" fill="#fff9ec" fontSize="14" fontWeight="800">
+          Population center
+        </text>
+        <g transform="translate(92 292)">
+          <rect width="232" height="12" rx="6" fill="url(#density-base)" />
+          <text y="34" fill="#fff9ec" fontSize="13">Lower density</text>
+          <text x="232" y="34" textAnchor="end" fill="#fff9ec" fontSize="13">Higher density</text>
+        </g>
+      </svg>
+      <figcaption>Illustrative United States population density</figcaption>
+    </figure>
   );
 }
 

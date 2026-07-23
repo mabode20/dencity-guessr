@@ -1,6 +1,6 @@
-# Pop Dense
+# Dencity Guessr
 
-Pop Dense is a five-round geography game. Each round highlights a random
+Dencity Guessr is a five-round geography game. Each round highlights a random
 country and asks the player to place the point where they think that country's
 population balances. A distance-scaled score awards up to 1,000 points per
 round.
