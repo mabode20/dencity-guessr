@@ -6,12 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "postinstall": "node scripts/copy-cesium-assets.mjs",
     "generate:data": "node scripts/generate-game-data.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "cesium": "^1.143.0",
+    "maplibre-gl": "^6.0.0",
     "next": "^16.2.11",
     "react": "19.2.8",
     "react-dom": "19.2.8"

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import "cesium/Build/Cesium/Widgets/widgets.css";
+import "maplibre-gl/dist/maplibre-gl.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
