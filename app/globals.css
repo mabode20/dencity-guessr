@@ -446,6 +446,7 @@ button:focus-visible {
   display: grid;
   height: 24px;
   left: 0;
+  opacity: 0;
   place-items: center;
   pointer-events: none;
   position: absolute;

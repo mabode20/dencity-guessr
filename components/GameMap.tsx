@@ -665,6 +665,9 @@ export default function GameMap({
     if (!map || !mapReady) return;
 
     if (result) {
+      positionProjectedPin(map, centerPinRef.current, region.center);
+      positionProjectedPin(map, guessPinRef.current, selectedPointRef.current);
+
       const line: Feature<LineString> = {
         type: "Feature",
         properties: {},
@@ -686,7 +689,11 @@ export default function GameMap({
 
   useEffect(() => {
     if (!mapReady) return;
-    mapRef.current?.triggerRepaint();
+    const map = mapRef.current;
+    if (!map) return;
+
+    positionProjectedPin(map, guessPinRef.current, selectedPoint);
+    map.triggerRepaint();
   }, [mapReady, selectedPoint]);
 
   return (
