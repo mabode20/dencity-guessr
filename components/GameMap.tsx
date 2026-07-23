@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import {
   type GeoJSONSource,
@@ -310,7 +310,6 @@ function getRegionView(region: Region): {
 function focusRegion(
   map: MapLibreMap,
   region: Region,
-  animationFrame: { current: number | null },
   duration = 1200
 ): void {
   const view = getRegionView(region);
@@ -320,45 +319,17 @@ function focusRegion(
   });
   const fittedZoom = fittedCamera?.zoom ?? 1.5;
 
-  const targetZoom = Math.max(0.45, Math.min(4.2, fittedZoom - 0.75));
-  const startCenter = map.getCenter();
-  const startZoom = map.getZoom();
-  const longitudeDelta =
-    ((view.center[0] - startCenter.lng + 540) % 360) - 180;
-  const latitudeDelta = view.center[1] - startCenter.lat;
-  const zoomDelta = targetZoom - startZoom;
-  const startedAt = performance.now();
+  const targetZoom = Math.max(0.5, Math.min(3.7, fittedZoom - 1));
 
-  if (animationFrame.current !== null) {
-    cancelAnimationFrame(animationFrame.current);
-  }
-
-  const animate = (now: number) => {
-    const progress = Math.min(1, (now - startedAt) / duration);
-    const easedProgress = 1 - Math.pow(1 - progress, 3);
-    const zoomOutArc = Math.sin(Math.PI * progress) * 0.7;
-
-    map.jumpTo({
-      center: [
-        startCenter.lng + longitudeDelta * easedProgress,
-        startCenter.lat + latitudeDelta * easedProgress
-      ],
-      zoom: Math.max(
-        0.05,
-        startZoom + zoomDelta * easedProgress - zoomOutArc
-      ),
-      bearing: 0,
-      pitch: 0
-    });
-
-    if (progress < 1) {
-      animationFrame.current = requestAnimationFrame(animate);
-    } else {
-      animationFrame.current = null;
-    }
-  };
-
-  animationFrame.current = requestAnimationFrame(animate);
+  map.stop();
+  map.easeTo({
+    center: view.center,
+    zoom: targetZoom,
+    bearing: 0,
+    pitch: 0,
+    duration,
+    easing: (progress) => 1 - Math.pow(1 - progress, 3)
+  });
 }
 
 function createProjectedRegionPath(
@@ -457,7 +428,8 @@ function isOnVisibleHemisphere(
 function positionProjectedPin(
   map: MapLibreMap,
   element: HTMLDivElement | null,
-  point: [number, number] | null
+  point: [number, number] | null,
+  forceVisible = false
 ): void {
   if (!element || !point) return;
 
@@ -470,7 +442,7 @@ function positionProjectedPin(
     latitude
   );
 
-  if (!isVisible) {
+  if (!forceVisible && !isVisible) {
     element.style.opacity = "0";
     return;
   }
@@ -492,7 +464,6 @@ export default function GameMap({
 }: GameMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const cameraAnimationFrameRef = useRef<number | null>(null);
   const regionOverlayRef = useRef<SVGPathElement | null>(null);
   const guessPinRef = useRef<HTMLDivElement | null>(null);
   const centerPinRef = useRef<HTMLDivElement | null>(null);
@@ -556,9 +527,7 @@ export default function GameMap({
       );
     };
     const cancelCameraAnimation = () => {
-      if (cameraAnimationFrameRef.current === null) return;
-      cancelAnimationFrame(cameraAnimationFrameRef.current);
-      cameraAnimationFrameRef.current = null;
+      map.stop();
     };
 
     map.on("load", () => {
@@ -611,7 +580,7 @@ export default function GameMap({
       createProjectedRegionPath(map, region)
     );
     map.triggerRepaint();
-    focusRegion(map, region, cameraAnimationFrameRef, 1650);
+    focusRegion(map, region, 1650);
   }, [mapReady, region]);
 
   useEffect(() => {
@@ -675,6 +644,24 @@ export default function GameMap({
     positionProjectedPin(map, guessPinRef.current, selectedPoint);
     map.triggerRepaint();
   }, [mapReady, selectedPoint]);
+
+  useLayoutEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !result) return;
+
+    positionProjectedPin(
+      map,
+      centerPinRef.current,
+      region.center,
+      true
+    );
+    positionProjectedPin(
+      map,
+      guessPinRef.current,
+      selectedPointRef.current,
+      true
+    );
+  }, [mapReady, region, result]);
 
   return (
     <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>

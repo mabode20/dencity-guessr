@@ -197,8 +197,7 @@ export default function Game() {
                 <li key={result.region.id}>
                   <span>{index + 1}</span>
                   <div>
-                    <strong>{result.region.name}</strong>
-                    <small>{formatDistance(result.guess.distanceKm)} away</small>
+                    <strong>{formatDistance(result.guess.distanceKm)} away</strong>
                   </div>
                   <b className={scoreTone(result.guess.score)}>
                     {result.guess.score.toLocaleString()}
