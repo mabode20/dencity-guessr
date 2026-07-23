@@ -213,27 +213,6 @@ button:focus-visible {
   min-width: 215px;
 }
 
-.hero-meta {
-  color: var(--muted);
-  display: flex;
-  font-size: 0.74rem;
-  font-weight: 800;
-  gap: 1.5rem;
-  justify-content: center;
-  margin-top: 2.1rem;
-  text-transform: uppercase;
-}
-
-.hero-meta span {
-  display: grid;
-  gap: 0.15rem;
-}
-
-.hero-meta b {
-  color: white;
-  font-size: 1.05rem;
-}
-
 .glass-panel {
   backdrop-filter: blur(14px);
   background: var(--card);
@@ -853,10 +832,6 @@ button:focus-visible {
 
   .hero-actions {
     display: grid;
-  }
-
-  .hero-meta {
-    gap: 1rem;
   }
 
   .game-screen {

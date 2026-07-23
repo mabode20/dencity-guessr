@@ -97,11 +97,6 @@ export default function Game() {
               How to play
             </button>
           </div>
-          <div className="hero-meta" aria-label="Game details">
-            <span><b>{allRegions.length}</b> regions</span>
-            <span><b>5</b> rounds</span>
-            <span><b>5,000</b> points</span>
-          </div>
         </div>
       </section>
 
