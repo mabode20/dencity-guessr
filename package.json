@@ -2,12 +2,10 @@
   "name": "pop-dense",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
   "scripts": {
-    "dev": "vinext dev",
-    "build": "vinext build",
-    "postbuild": "node scripts/prepare-sites-build.mjs",
-    "start": "vinext start",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
     "generate:data": "node scripts/generate-game-data.mjs",
     "typecheck": "tsc --noEmit"
   },
@@ -16,7 +14,6 @@
     "next": "^16.2.11",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "react-server-dom-webpack": "19.2.8",
     "react-leaflet": "^5.0.0"
   },
   "devDependencies": {
@@ -27,12 +24,8 @@
     "@types/react": "^19.1.6",
     "@types/react-dom": "^19.1.6",
     "@types/topojson-client": "^3.1.5",
-    "@vitejs/plugin-react": "^6.0.1",
-    "@vitejs/plugin-rsc": "^0.5.27",
     "topojson-client": "^3.1.0",
     "typescript": "^5.8.3",
-    "vite": "^8.0.0",
-    "vinext": "^1.0.0-beta.3",
     "world-atlas": "^2.0.2",
     "world-countries": "^5.1.0"
   },
