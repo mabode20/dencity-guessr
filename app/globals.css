@@ -412,7 +412,7 @@ button:focus-visible {
 }
 
 .globe-region-overlay path {
-  fill: rgba(33, 217, 139, 0.42);
+  fill: none;
   fill-rule: evenodd;
   filter:
     drop-shadow(0 0 5px rgba(255, 212, 71, 1))
@@ -421,6 +421,10 @@ button:focus-visible {
   stroke-linejoin: round;
   stroke-width: 5;
   vector-effect: non-scaling-stroke;
+}
+
+.maplibregl-marker {
+  z-index: 7;
 }
 
 .maplibregl-ctrl-bottom-right {

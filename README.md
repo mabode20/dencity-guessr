@@ -32,6 +32,7 @@ npm run generate:data
 
 The game map uses MapLibre GL's interactive globe projection. Hard mode combines
 Natural Earth country outlines with an unlabeled 2020 EOxCloudless Sentinel-2
-satellite mosaic. Easy mode uses OpenStreetMap tiles, including city and place
-labels. Visual direction and interaction patterns are based on
+satellite mosaic. Easy mode keeps that imagery and adds a zoom-responsive
+OpenStreetMap label overlay rendered by EOX and MapServer. Visual direction and
+interaction patterns are based on
 [Route Runner](https://github.com/mabode20/route-runner).

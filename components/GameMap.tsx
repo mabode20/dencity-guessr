@@ -68,7 +68,6 @@ function createOutsideMask(region: Region): Feature<Polygon> {
 }
 
 function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification {
-  const hardVisibility = mapMode === "hard" ? "visible" : "none";
   const easyVisibility = mapMode === "easy" ? "visible" : "none";
 
   return {
@@ -98,13 +97,15 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
         attribution:
           '<a href="https://cloudless.eox.at/">EOxCloudless</a> by EOX IT Services GmbH (modified Copernicus Sentinel data 2020)'
       },
-      streets: {
+      labels: {
         type: "raster",
-        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        tiles: [
+          "https://tiles.maps.eox.at/wmts/1.0.0/overlay_3857/default/g/{z}/{y}/{x}.png"
+        ],
         tileSize: 256,
-        maxzoom: 19,
+        maxzoom: 18,
         attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+          'Labels: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, rendering &copy; EOX and MapServer'
       },
       countries: {
         type: "geojson",
@@ -128,25 +129,12 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
         id: "satellite",
         type: "raster",
         source: "satellite",
-        layout: { visibility: hardVisibility },
+        layout: { visibility: "visible" },
         paint: {
-          "raster-opacity": mapMode === "hard" ? 1 : 0,
+          "raster-opacity": 1,
           "raster-brightness-max": 0.76,
           "raster-contrast": 0.16,
           "raster-saturation": -0.12,
-          "raster-fade-duration": 180
-        }
-      },
-      {
-        id: "streets",
-        type: "raster",
-        source: "streets",
-        layout: { visibility: easyVisibility },
-        paint: {
-          "raster-opacity": mapMode === "easy" ? 1 : 0,
-          "raster-brightness-max": 0.64,
-          "raster-saturation": -0.9,
-          "raster-contrast": -0.05,
           "raster-fade-duration": 180
         }
       },
@@ -184,7 +172,7 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
         source: "region",
         paint: {
           "fill-color": "#21d98b",
-          "fill-opacity": 0.46
+          "fill-opacity": 0
         }
       },
       {
@@ -206,6 +194,16 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
           "line-color": "#ffd447",
           "line-width": 5,
           "line-opacity": 1
+        }
+      },
+      {
+        id: "labels",
+        type: "raster",
+        source: "labels",
+        layout: { visibility: easyVisibility },
+        paint: {
+          "raster-opacity": mapMode === "easy" ? 1 : 0,
+          "raster-fade-duration": 120
         }
       },
       {
@@ -312,6 +310,7 @@ function getRegionView(region: Region): {
 function focusRegion(
   map: MapLibreMap,
   region: Region,
+  animationFrame: { current: number | null },
   duration = 1200
 ): void {
   const view = getRegionView(region);
@@ -321,13 +320,41 @@ function focusRegion(
   });
   const fittedZoom = fittedCamera?.zoom ?? 1.5;
 
-  map.easeTo({
-    center: view.center,
-    zoom: Math.max(0.45, Math.min(4.2, fittedZoom - 0.75)),
-    bearing: 0,
-    pitch: 0,
-    duration
-  });
+  const targetZoom = Math.max(0.45, Math.min(4.2, fittedZoom - 0.75));
+  const startCenter = map.getCenter();
+  const startZoom = map.getZoom();
+  const longitudeDelta =
+    ((view.center[0] - startCenter.lng + 540) % 360) - 180;
+  const latitudeDelta = view.center[1] - startCenter.lat;
+  const zoomDelta = targetZoom - startZoom;
+  const startedAt = performance.now();
+
+  if (animationFrame.current !== null) {
+    cancelAnimationFrame(animationFrame.current);
+  }
+
+  const animate = (now: number) => {
+    const progress = Math.min(1, (now - startedAt) / duration);
+    const easedProgress = 1 - Math.pow(1 - progress, 3);
+
+    map.jumpTo({
+      center: [
+        startCenter.lng + longitudeDelta * easedProgress,
+        startCenter.lat + latitudeDelta * easedProgress
+      ],
+      zoom: startZoom + zoomDelta * easedProgress,
+      bearing: 0,
+      pitch: 0
+    });
+
+    if (progress < 1) {
+      animationFrame.current = requestAnimationFrame(animate);
+    } else {
+      animationFrame.current = null;
+    }
+  };
+
+  animationFrame.current = requestAnimationFrame(animate);
 }
 
 function createProjectedRegionPath(
@@ -377,6 +404,7 @@ export default function GameMap({
 }: GameMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const cameraAnimationFrameRef = useRef<number | null>(null);
   const regionOverlayRef = useRef<SVGPathElement | null>(null);
   const guessMarkerRef = useRef<maplibregl.Marker | null>(null);
   const centerMarkerRef = useRef<maplibregl.Marker | null>(null);
@@ -392,10 +420,17 @@ export default function GameMap({
   useEffect(() => {
     if (!containerRef.current) return;
 
+    const initialView = getRegionView(regionRef.current);
+    const initialLongitude =
+      ((initialView.center[0] + 150 + 540) % 360) - 180;
+
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: createGlobeStyle(regionRef.current, mapMode),
-      center: [0, 18],
+      center: [
+        initialLongitude,
+        Math.max(-55, Math.min(55, -initialView.center[1] * 0.45))
+      ],
       zoom: 0.75,
       minZoom: 0,
       maxZoom: 8,
@@ -418,6 +453,11 @@ export default function GameMap({
         createProjectedRegionPath(map, regionRef.current)
       );
     };
+    const cancelCameraAnimation = () => {
+      if (cameraAnimationFrameRef.current === null) return;
+      cancelAnimationFrame(cameraAnimationFrameRef.current);
+      cameraAnimationFrameRef.current = null;
+    };
 
     map.on("load", () => {
       setMapReady(true);
@@ -425,6 +465,10 @@ export default function GameMap({
     });
     map.on("render", updateRegionOverlay);
     map.on("resize", updateRegionOverlay);
+    containerRef.current.addEventListener(
+      "pointerdown",
+      cancelCameraAnimation
+    );
 
     map.on("click", (event: MapMouseEvent) => {
       if (resultRef.current) return;
@@ -445,6 +489,7 @@ export default function GameMap({
 
     return () => {
       resizeObserver.disconnect();
+      cancelCameraAnimation();
       guessMarkerRef.current?.remove();
       centerMarkerRef.current?.remove();
       map.remove();
@@ -461,7 +506,7 @@ export default function GameMap({
       createOutsideMask(region)
     );
     (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
-    focusRegion(map, region);
+    focusRegion(map, region, cameraAnimationFrameRef, 1450);
   }, [mapReady, region]);
 
   useEffect(() => {
@@ -469,12 +514,7 @@ export default function GameMap({
     if (!map || !mapReady) return;
 
     map.setLayoutProperty(
-      "satellite",
-      "visibility",
-      mapMode === "hard" ? "visible" : "none"
-    );
-    map.setLayoutProperty(
-      "streets",
+      "labels",
       "visibility",
       mapMode === "easy" ? "visible" : "none"
     );
@@ -489,12 +529,7 @@ export default function GameMap({
       mapMode === "hard" ? 0.66 : 0.58
     );
     map.setPaintProperty(
-      "satellite",
-      "raster-opacity",
-      mapMode === "hard" ? 1 : 0
-    );
-    map.setPaintProperty(
-      "streets",
+      "labels",
       "raster-opacity",
       mapMode === "easy" ? 1 : 0
     );
