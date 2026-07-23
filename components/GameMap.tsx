@@ -1,22 +1,29 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import * as maplibregl from "maplibre-gl";
 import {
-  type GeoJSONSource,
-  type LngLatBoundsLike,
-  type Map as MapLibreMap,
-  type MapMouseEvent,
-  type StyleSpecification
-} from "maplibre-gl";
-import type {
-  Feature,
-  FeatureCollection,
-  Geometry,
-  LineString,
-  MultiPolygon,
-  Polygon
-} from "geojson";
+  ArcType,
+  BoundingSphere,
+  Cartesian2,
+  Cartesian3,
+  Cartographic,
+  Color,
+  EasingFunction,
+  Entity,
+  HeadingPitchRange,
+  HorizontalOrigin,
+  ImageryLayer,
+  LabelStyle,
+  Math as CesiumMath,
+  PolylineDashMaterialProperty,
+  PolylineGlowMaterialProperty,
+  ScreenSpaceEventHandler,
+  ScreenSpaceEventType,
+  UrlTemplateImageryProvider,
+  VerticalOrigin,
+  Viewer
+} from "cesium";
+import type { Geometry, MultiPolygon, Polygon } from "geojson";
 import { feature as topojsonFeature } from "topojson-client";
 import countriesTopology from "world-atlas/countries-110m.json";
 import type { Guess, Region } from "@/lib/game";
@@ -32,199 +39,23 @@ type GameMapProps = {
   onMapModeChange: (mode: MapMode) => void;
 };
 
+type CountryFeature = {
+  geometry: Geometry;
+};
+
 const countryOutlines = topojsonFeature(
   countriesTopology as never,
   countriesTopology.objects.countries as never
-) as unknown as FeatureCollection<Geometry>;
+) as unknown as { features: CountryFeature[] };
 
-const emptyLine: FeatureCollection<LineString> = {
-  type: "FeatureCollection",
-  features: []
-};
+const SATELLITE_URL =
+  "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg";
+const LABELS_URL =
+  "https://tiles.maps.eox.at/wmts/1.0.0/overlay_3857/default/g/{z}/{y}/{x}.png";
+const OUTLINE_HEIGHT_METERS = 12_000;
+const PIN_HEIGHT_METERS = 18_000;
 
-function createOutsideMask(region: Region): Feature<Polygon> {
-  const regionRing =
-    region.geometry.geometry.type === "Polygon"
-      ? region.geometry.geometry.coordinates[0]
-      : region.geometry.geometry.coordinates[0][0];
-
-  return {
-    type: "Feature",
-    properties: {},
-    geometry: {
-      type: "Polygon",
-      coordinates: [
-        [
-          [-180, -85],
-          [180, -85],
-          [180, 85],
-          [-180, 85],
-          [-180, -85]
-        ],
-        [...regionRing].reverse()
-      ]
-    }
-  };
-}
-
-function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification {
-  const easyVisibility = mapMode === "easy" ? "visible" : "none";
-
-  return {
-    version: 8,
-    projection: { type: "globe" },
-    sky: {
-      "atmosphere-blend": [
-        "interpolate",
-        ["linear"],
-        ["zoom"],
-        0,
-        1,
-        5,
-        0.65,
-        7,
-        0
-      ]
-    },
-    sources: {
-      satellite: {
-        type: "raster",
-        tiles: [
-          "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg"
-        ],
-        tileSize: 256,
-        maxzoom: 14,
-        attribution:
-          '<a href="https://cloudless.eox.at/">EOxCloudless</a> by EOX IT Services GmbH (modified Copernicus Sentinel data 2020)'
-      },
-      labels: {
-        type: "raster",
-        tiles: [
-          "https://tiles.maps.eox.at/wmts/1.0.0/overlay_3857/default/g/{z}/{y}/{x}.png"
-        ],
-        tileSize: 256,
-        maxzoom: 18,
-        attribution:
-          'Labels: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, rendering &copy; EOX and MapServer'
-      },
-      countries: {
-        type: "geojson",
-        data: countryOutlines
-      },
-      outside: {
-        type: "geojson",
-        data: createOutsideMask(region)
-      },
-      region: {
-        type: "geojson",
-        data: region.geometry
-      },
-      resultLine: {
-        type: "geojson",
-        data: emptyLine
-      }
-    },
-    layers: [
-      {
-        id: "satellite",
-        type: "raster",
-        source: "satellite",
-        layout: { visibility: "visible" },
-        paint: {
-          "raster-opacity": 1,
-          "raster-brightness-max": 0.76,
-          "raster-contrast": 0.16,
-          "raster-saturation": -0.12,
-          "raster-fade-duration": 180
-        }
-      },
-      {
-        id: "countries-fill",
-        type: "fill",
-        source: "countries",
-        paint: {
-          "fill-color": "#1d2430",
-          "fill-opacity": mapMode === "hard" ? 0.08 : 0.16
-        }
-      },
-      {
-        id: "countries-line",
-        type: "line",
-        source: "countries",
-        paint: {
-          "line-color": "rgba(255, 249, 236, 0.64)",
-          "line-width": 1,
-          "line-opacity": 0.88
-        }
-      },
-      {
-        id: "outside-mask",
-        type: "fill",
-        source: "outside",
-        paint: {
-          "fill-color": "#353b47",
-          "fill-opacity": mapMode === "hard" ? 0.66 : 0.58
-        }
-      },
-      {
-        id: "region-fill",
-        type: "fill",
-        source: "region",
-        paint: {
-          "fill-color": "#21d98b",
-          "fill-opacity": 0
-        }
-      },
-      {
-        id: "region-glow",
-        type: "line",
-        source: "region",
-        paint: {
-          "line-color": "#ffd447",
-          "line-width": 12,
-          "line-blur": 5,
-          "line-opacity": 0.72
-        }
-      },
-      {
-        id: "region-line",
-        type: "line",
-        source: "region",
-        paint: {
-          "line-color": "#ffd447",
-          "line-width": 5,
-          "line-opacity": 1
-        }
-      },
-      {
-        id: "labels",
-        type: "raster",
-        source: "labels",
-        layout: { visibility: easyVisibility },
-        paint: {
-          "raster-opacity": mapMode === "easy" ? 1 : 0,
-          "raster-fade-duration": 120
-        }
-      },
-      {
-        id: "result-line",
-        type: "line",
-        source: "resultLine",
-        paint: {
-          "line-color": "#fff9ec",
-          "line-width": 3,
-          "line-opacity": 0.9,
-          "line-dasharray": [2, 3]
-        }
-      }
-    ]
-  };
-}
-
-function pointInRing(
-  point: [number, number],
-  ring: number[][]
-): boolean {
+function pointInRing(point: [number, number], ring: number[][]): boolean {
   let inside = false;
 
   for (
@@ -272,164 +103,138 @@ function pointInGeometry(
   );
 }
 
-function getRegionView(region: Region): {
-  bounds: LngLatBoundsLike;
-  center: [number, number];
-} {
-  const positions: number[][] = [];
-
-  if (region.geometry.geometry.type === "Polygon") {
-    region.geometry.geometry.coordinates.forEach((ring) =>
-      positions.push(...ring)
-    );
-  } else {
-    region.geometry.geometry.coordinates.forEach((polygon) =>
-      polygon.forEach((ring) => positions.push(...ring))
-    );
+function getPolygonRings(
+  geometry: Polygon | MultiPolygon
+): number[][][] {
+  if (geometry.type === "Polygon") {
+    return geometry.coordinates;
   }
 
-  const longitudes = positions.map(([longitude]) => longitude);
-  const latitudes = positions.map(([, latitude]) => latitude);
-  const minimumLongitude = Math.min(...longitudes);
-  const maximumLongitude = Math.max(...longitudes);
-  const minimumLatitude = Math.min(...latitudes);
-  const maximumLatitude = Math.max(...latitudes);
-
-  return {
-    bounds: [
-      [minimumLongitude, minimumLatitude],
-      [maximumLongitude, maximumLatitude]
-    ],
-    center: [
-      (minimumLongitude + maximumLongitude) / 2,
-      (minimumLatitude + maximumLatitude) / 2
-    ]
-  };
+  return geometry.coordinates.flat();
 }
 
-function focusRegion(
-  map: MapLibreMap,
-  region: Region,
-  duration = 1200
-): void {
-  const view = getRegionView(region);
-  const fittedCamera = map.cameraForBounds(view.bounds, {
-    padding: 88,
-    maxZoom: 4.5
-  });
-  const fittedZoom = fittedCamera?.zoom ?? 1.5;
-
-  const targetZoom = Math.max(0.5, Math.min(3.7, fittedZoom - 1));
-
-  map.stop();
-  map.easeTo({
-    center: view.center,
-    zoom: targetZoom,
-    bearing: 0,
-    pitch: 0,
-    duration,
-    easing: (progress) => 1 - Math.pow(1 - progress, 3)
-  });
+function ringToPositions(
+  ring: number[][],
+  height = OUTLINE_HEIGHT_METERS
+): Cartesian3[] {
+  return ring.map(([longitude, latitude]) =>
+    Cartesian3.fromDegrees(longitude, latitude, height)
+  );
 }
 
-function createProjectedRegionPath(
-  map: MapLibreMap,
-  region: Region
-): string {
-  const mapCenter = map.getCenter();
-  const polygons =
-    region.geometry.geometry.type === "Polygon"
-      ? [region.geometry.geometry.coordinates]
-      : region.geometry.geometry.coordinates;
+function addCountryOutlines(viewer: Viewer): void {
+  const material = Color.fromCssColorString("#fff9ec").withAlpha(0.56);
 
-  return polygons
-    .flatMap((polygon) =>
-      polygon.map((ring) => {
-        const sampledRing: number[][] = [];
+  countryOutlines.features.forEach(({ geometry }) => {
+    if (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon") {
+      return;
+    }
 
-        for (let index = 0; index < ring.length - 1; index += 1) {
-          const [startLongitude, startLatitude] = ring[index];
-          const [endLongitude, endLatitude] = ring[index + 1];
-          const longitudeDelta =
-            ((endLongitude - startLongitude + 540) % 360) - 180;
+    getPolygonRings(geometry).forEach((ring) => {
+      if (ring.length < 2) return;
 
-          for (let step = 0; step < 5; step += 1) {
-            const progress = step / 5;
-            sampledRing.push([
-              startLongitude + longitudeDelta * progress,
-              startLatitude + (endLatitude - startLatitude) * progress
-            ]);
-          }
+      viewer.entities.add({
+        polyline: {
+          positions: ringToPositions(ring, 4_000),
+          width: 1,
+          material,
+          arcType: ArcType.GEODESIC
         }
+      });
+    });
+  });
+}
 
-        const allVisible = sampledRing.every(([longitude, latitude]) =>
-          isOnVisibleHemisphere(
-            mapCenter.lng,
-            mapCenter.lat,
-            longitude,
-            latitude
-          )
-        );
-        let segmentOpen = false;
+function addRegionOutline(viewer: Viewer, region: Region): Entity[] {
+  const outlineEntities: Entity[] = [];
+  const material = new PolylineGlowMaterialProperty({
+    color: Color.fromCssColorString("#ffd447"),
+    glowPower: 0.3,
+    taperPower: 1
+  });
 
-        const path = sampledRing
-          .map(([longitude, latitude]) => {
-            if (
-              !isOnVisibleHemisphere(
-                mapCenter.lng,
-                mapCenter.lat,
-                longitude,
-                latitude
-              )
-            ) {
-              segmentOpen = false;
-              return "";
-            }
+  getPolygonRings(region.geometry.geometry).forEach((ring) => {
+    if (ring.length < 2) return;
 
-            const projected = map.project([longitude, latitude]);
-            const command = segmentOpen ? "L" : "M";
-            segmentOpen = true;
-            return `${command}${projected.x.toFixed(
-              1
-            )},${projected.y.toFixed(1)}`;
-          })
-          .filter(Boolean)
-          .join(" ");
-
-        return `${path}${allVisible ? " Z" : ""}`;
+    outlineEntities.push(
+      viewer.entities.add({
+        id: `region-${region.id}-${outlineEntities.length}`,
+        polyline: {
+          positions: ringToPositions(ring),
+          width: 8,
+          material,
+          arcType: ArcType.GEODESIC
+        }
       })
-    )
-    .join(" ");
+    );
+  });
+
+  return outlineEntities;
 }
 
-function isOnVisibleHemisphere(
-  centerLongitude: number,
-  centerLatitude: number,
-  longitude: number,
-  latitude: number
-): boolean {
-  const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
-  const centerLatitudeRadians = toRadians(centerLatitude);
-  const latitudeRadians = toRadians(latitude);
-  const longitudeDeltaRadians = toRadians(longitude - centerLongitude);
-  const facingDotProduct =
-    Math.sin(centerLatitudeRadians) * Math.sin(latitudeRadians) +
-    Math.cos(centerLatitudeRadians) *
-      Math.cos(latitudeRadians) *
-      Math.cos(longitudeDeltaRadians);
+function getRegionBoundingSphere(region: Region): BoundingSphere {
+  const positions = getPolygonRings(region.geometry.geometry).flatMap((ring) =>
+    ringToPositions(ring)
+  );
+  const fittedSphere = BoundingSphere.fromPoints(positions);
 
-  return facingDotProduct > 0.015;
+  return new BoundingSphere(fittedSphere.center, fittedSphere.radius * 1.45);
 }
 
-function createMarkerElement(
+function flyToRegion(viewer: Viewer, region: Region): void {
+  const boundingSphere = getRegionBoundingSphere(region);
+  const peakHeight = Math.max(
+    8_000_000,
+    boundingSphere.radius * 3.2
+  );
+
+  viewer.camera.cancelFlight();
+  viewer.camera.flyToBoundingSphere(boundingSphere, {
+    duration: 1.65,
+    offset: new HeadingPitchRange(0, -Math.PI / 2, 0),
+    maximumHeight: peakHeight,
+    pitchAdjustHeight: peakHeight * 0.65,
+    easingFunction: EasingFunction.CUBIC_IN_OUT
+  });
+}
+
+function addPin(
+  viewer: Viewer,
+  point: [number, number],
   kind: "guess" | "center",
-  label: string
-): HTMLDivElement {
-  const element = document.createElement("div");
-  element.className = `globe-marker ${kind}`;
-  element.setAttribute("aria-label", label);
-  element.innerHTML = `<span aria-hidden="true"></span><small>${label}</small>`;
-  return element;
+  showLabel: boolean
+): Entity {
+  const isCenter = kind === "center";
+  const label = isCenter ? "Population center" : "Your guess";
+  const color = Color.fromCssColorString(isCenter ? "#ffd447" : "#2f6df6");
+
+  return viewer.entities.add({
+    position: Cartesian3.fromDegrees(
+      point[1],
+      point[0],
+      PIN_HEIGHT_METERS
+    ),
+    point: {
+      pixelSize: isCenter ? 18 : 16,
+      color,
+      outlineColor: Color.WHITE,
+      outlineWidth: 3,
+      disableDepthTestDistance: 0
+    },
+    label: {
+      text: label,
+      show: showLabel,
+      font: "800 13px system-ui, sans-serif",
+      fillColor: Color.WHITE,
+      outlineColor: Color.fromCssColorString("#202431"),
+      outlineWidth: 5,
+      style: LabelStyle.FILL_AND_OUTLINE,
+      horizontalOrigin: HorizontalOrigin.CENTER,
+      verticalOrigin: VerticalOrigin.BOTTOM,
+      pixelOffset: new Cartesian2(0, -18),
+      disableDepthTestDistance: 0
+    }
+  });
 }
 
 export default function GameMap({
@@ -441,10 +246,12 @@ export default function GameMap({
   onMapModeChange
 }: GameMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<MapLibreMap | null>(null);
-  const regionOutlineRef = useRef<SVGPathElement | null>(null);
-  const guessMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const centerMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const viewerRef = useRef<Viewer | null>(null);
+  const labelsLayerRef = useRef<ImageryLayer | null>(null);
+  const regionEntitiesRef = useRef<Entity[]>([]);
+  const guessEntityRef = useRef<Entity | null>(null);
+  const centerEntityRef = useRef<Entity | null>(null);
+  const resultLineEntityRef = useRef<Entity | null>(null);
   const regionRef = useRef(region);
   const resultRef = useRef(result);
   const onSelectRef = useRef(onSelect);
@@ -457,178 +264,209 @@ export default function GameMap({
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const initialView = getRegionView(regionRef.current);
-    const initialLongitude =
-      ((initialView.center[0] + 150 + 540) % 360) - 180;
+    Reflect.set(window, "CESIUM_BASE_URL", "/cesium/");
 
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: createGlobeStyle(regionRef.current, mapMode),
-      center: [
-        initialLongitude,
-        Math.max(-55, Math.min(55, -initialView.center[1] * 0.45))
-      ],
-      zoom: 0.75,
-      minZoom: 0,
-      maxZoom: 8,
-      pitch: 0,
-      attributionControl: false,
-      renderWorldCopies: false,
-      canvasContextAttributes: { antialias: true }
+    const satelliteProvider = new UrlTemplateImageryProvider({
+      url: SATELLITE_URL,
+      maximumLevel: 14,
+      enablePickFeatures: false,
+      credit:
+        "EOX Sentinel-2 cloudless 2020 · modified Copernicus Sentinel data"
+    });
+    const viewer = new Viewer(containerRef.current, {
+      animation: false,
+      timeline: false,
+      baseLayerPicker: false,
+      geocoder: false,
+      homeButton: false,
+      sceneModePicker: false,
+      navigationHelpButton: false,
+      fullscreenButton: false,
+      infoBox: false,
+      selectionIndicator: false,
+      baseLayer: false,
+      scene3DOnly: true,
+      requestRenderMode: false,
+      msaaSamples: 4
     });
 
-    map.addControl(
-      new maplibregl.AttributionControl({ compact: true }),
-      "bottom-right"
+    const satelliteLayer = viewer.imageryLayers.addImageryProvider(
+      satelliteProvider
     );
-    map.getCanvas().style.cursor = "crosshair";
+    satelliteLayer.brightness = 0.78;
+    satelliteLayer.contrast = 1.16;
+    satelliteLayer.saturation = 0.88;
 
-    const cancelCameraAnimation = () => {
-      map.stop();
-    };
-    const updateRegionOutline = () => {
-      if (!regionOutlineRef.current) return;
-      regionOutlineRef.current.setAttribute(
-        "d",
-        createProjectedRegionPath(map, regionRef.current)
-      );
-    };
+    const labelsLayer = viewer.imageryLayers.addImageryProvider(
+      new UrlTemplateImageryProvider({
+        url: LABELS_URL,
+        maximumLevel: 18,
+        enablePickFeatures: false,
+        credit: "Labels © OpenStreetMap contributors, rendered by EOX"
+      })
+    );
+    labelsLayer.show = mapMode === "easy";
+    labelsLayerRef.current = labelsLayer;
 
-    map.on("load", () => {
-      setMapReady(true);
-      updateRegionOutline();
+    viewer.scene.globe.baseColor = Color.fromCssColorString("#141a24");
+    viewer.scene.globe.depthTestAgainstTerrain = true;
+    viewer.scene.backgroundColor = Color.fromCssColorString("#05080f");
+    viewer.scene.screenSpaceCameraController.minimumZoomDistance = 300_000;
+    viewer.scene.screenSpaceCameraController.maximumZoomDistance =
+      45_000_000;
+    viewer.scene.screenSpaceCameraController.enableTilt = false;
+    viewer.scene.canvas.style.cursor = "crosshair";
+
+    addCountryOutlines(viewer);
+
+    const [centerLatitude, centerLongitude] = regionRef.current.center;
+    viewer.camera.setView({
+      destination: Cartesian3.fromDegrees(
+        ((centerLongitude + 150 + 540) % 360) - 180,
+        Math.max(-50, Math.min(50, -centerLatitude * 0.4)),
+        22_000_000
+      )
     });
-    map.on("render", updateRegionOutline);
-    map.on("resize", updateRegionOutline);
-    containerRef.current.addEventListener(
-      "pointerdown",
-      cancelCameraAnimation
+
+    const clickHandler = new ScreenSpaceEventHandler(viewer.scene.canvas);
+    clickHandler.setInputAction(
+      (event: ScreenSpaceEventHandler.PositionedEvent) => {
+        if (resultRef.current) return;
+
+        const cartesian = viewer.camera.pickEllipsoid(
+          event.position,
+          viewer.scene.globe.ellipsoid
+        );
+        if (!cartesian) return;
+
+        const cartographic = Cartographic.fromCartesian(cartesian);
+        const longitude = CesiumMath.toDegrees(cartographic.longitude);
+        const latitude = CesiumMath.toDegrees(cartographic.latitude);
+
+        if (
+          pointInGeometry(
+            [longitude, latitude],
+            regionRef.current.geometry.geometry
+          )
+        ) {
+          onSelectRef.current([latitude, longitude]);
+        }
+      },
+      ScreenSpaceEventType.LEFT_CLICK
     );
 
-    map.on("click", (event: MapMouseEvent) => {
-      if (resultRef.current) return;
-
-      const point: [number, number] = [
-        event.lngLat.lng,
-        event.lngLat.lat
-      ];
-
-      if (pointInGeometry(point, regionRef.current.geometry.geometry)) {
-        onSelectRef.current([event.lngLat.lat, event.lngLat.lng]);
-      }
-    });
-
-    const resizeObserver = new ResizeObserver(() => map.resize());
+    const resizeObserver = new ResizeObserver(() => viewer.resize());
     resizeObserver.observe(containerRef.current);
-    mapRef.current = map;
+    viewerRef.current = viewer;
+    setMapReady(true);
 
     return () => {
       resizeObserver.disconnect();
-      cancelCameraAnimation();
-      guessMarkerRef.current?.remove();
-      centerMarkerRef.current?.remove();
-      map.remove();
-      mapRef.current = null;
+      clickHandler.destroy();
+      viewer.camera.cancelFlight();
+      viewer.destroy();
+      viewerRef.current = null;
+      labelsLayerRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
+    const viewer = viewerRef.current;
+    if (!viewer || !mapReady) return;
 
-    (map.getSource("region") as GeoJSONSource).setData(region.geometry);
-    (map.getSource("outside") as GeoJSONSource).setData(
-      createOutsideMask(region)
+    regionEntitiesRef.current.forEach((entity) =>
+      viewer.entities.remove(entity)
     );
-    (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
-    regionOutlineRef.current?.setAttribute(
-      "d",
-      createProjectedRegionPath(map, region)
-    );
-    focusRegion(map, region, 1650);
+    regionEntitiesRef.current = addRegionOutline(viewer, region);
+
+    if (resultLineEntityRef.current) {
+      viewer.entities.remove(resultLineEntityRef.current);
+      resultLineEntityRef.current = null;
+    }
+    if (centerEntityRef.current) {
+      viewer.entities.remove(centerEntityRef.current);
+      centerEntityRef.current = null;
+    }
+
+    flyToRegion(viewer, region);
   }, [mapReady, region]);
 
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-
-    map.setLayoutProperty(
-      "labels",
-      "visibility",
-      mapMode === "easy" ? "visible" : "none"
-    );
-    map.setPaintProperty(
-      "countries-fill",
-      "fill-opacity",
-      mapMode === "hard" ? 0.08 : 0.16
-    );
-    map.setPaintProperty(
-      "outside-mask",
-      "fill-opacity",
-      mapMode === "hard" ? 0.66 : 0.58
-    );
-    map.setPaintProperty(
-      "labels",
-      "raster-opacity",
-      mapMode === "easy" ? 1 : 0
-    );
+    if (!labelsLayerRef.current) return;
+    labelsLayerRef.current.show = mapMode === "easy";
   }, [mapMode, mapReady]);
 
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
+    const viewer = viewerRef.current;
+    if (!viewer || !mapReady) return;
 
-    guessMarkerRef.current?.remove();
-    guessMarkerRef.current = null;
+    if (guessEntityRef.current) {
+      viewer.entities.remove(guessEntityRef.current);
+      guessEntityRef.current = null;
+    }
 
     if (selectedPoint) {
-      guessMarkerRef.current = new maplibregl.Marker({
-        element: createMarkerElement("guess", "Your guess"),
-        anchor: "center"
-      })
-        .setLngLat([selectedPoint[1], selectedPoint[0]])
-        .addTo(map);
+      guessEntityRef.current = addPin(
+        viewer,
+        selectedPoint,
+        "guess",
+        Boolean(result)
+      );
     }
-  }, [mapReady, selectedPoint]);
+  }, [mapReady, result, selectedPoint]);
 
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
+    const viewer = viewerRef.current;
+    if (!viewer || !mapReady) return;
 
-    centerMarkerRef.current?.remove();
-    centerMarkerRef.current = null;
+    if (centerEntityRef.current) {
+      viewer.entities.remove(centerEntityRef.current);
+      centerEntityRef.current = null;
+    }
+    if (resultLineEntityRef.current) {
+      viewer.entities.remove(resultLineEntityRef.current);
+      resultLineEntityRef.current = null;
+    }
 
     if (result) {
-      centerMarkerRef.current = new maplibregl.Marker({
-        element: createMarkerElement("center", "Population center"),
-        anchor: "center"
-      })
-        .setLngLat([region.center[1], region.center[0]])
-        .addTo(map);
-
-      const line: Feature<LineString> = {
-        type: "Feature",
-        properties: {},
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [result.point[1], result.point[0]],
-            [region.center[1], region.center[0]]
-          ]
+      centerEntityRef.current = addPin(
+        viewer,
+        region.center,
+        "center",
+        true
+      );
+      resultLineEntityRef.current = viewer.entities.add({
+        polyline: {
+          positions: [
+            Cartesian3.fromDegrees(
+              result.point[1],
+              result.point[0],
+              PIN_HEIGHT_METERS
+            ),
+            Cartesian3.fromDegrees(
+              region.center[1],
+              region.center[0],
+              PIN_HEIGHT_METERS
+            )
+          ],
+          width: 3,
+          material: new PolylineDashMaterialProperty({
+            color: Color.WHITE.withAlpha(0.9),
+            dashLength: 18
+          }),
+          arcType: ArcType.GEODESIC
         }
-      };
-      (map.getSource("resultLine") as GeoJSONSource).setData(line);
-    } else {
-      (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
+      });
     }
   }, [mapReady, region, result]);
 
   return (
     <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>
-      <div ref={containerRef} className="globe-map" aria-label="Interactive globe" />
-      <svg className="globe-region-outline" aria-hidden="true">
-        <path ref={regionOutlineRef} />
-      </svg>
+      <div
+        ref={containerRef}
+        className="globe-map"
+        aria-label="Interactive globe"
+      />
       {!result && (
         <div className="map-instruction" aria-live="polite">
           {selectedPoint

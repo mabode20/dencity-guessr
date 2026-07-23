@@ -30,9 +30,9 @@ The raw GeoTIFF is intentionally ignored by Git. Download
 npm run generate:data
 ```
 
-The game map uses MapLibre GL's interactive globe projection. Hard mode combines
-Natural Earth country outlines with an unlabeled 2020 EOxCloudless Sentinel-2
-satellite mosaic. Easy mode keeps that imagery and adds a zoom-responsive
-OpenStreetMap label overlay rendered by EOX and MapServer. Visual direction and
-interaction patterns are based on
+The game map uses CesiumJS's native 3D globe and camera flights. Hard mode
+combines Natural Earth country outlines with an unlabeled 2020 EOxCloudless
+Sentinel-2 satellite mosaic. Easy mode keeps that imagery and adds a
+zoom-responsive OpenStreetMap label overlay rendered by EOX and MapServer.
+Visual direction and interaction patterns are based on
 [Route Runner](https://github.com/mabode20/route-runner).

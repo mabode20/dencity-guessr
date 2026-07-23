@@ -8,3 +8,4 @@ out
 dist
 *.tsbuildinfo
 data/raw/
+public/cesium/
