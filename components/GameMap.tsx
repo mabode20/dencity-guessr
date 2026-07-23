@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import {
   type GeoJSONSource,
@@ -332,126 +332,15 @@ function focusRegion(
   });
 }
 
-function createProjectedRegionPath(
-  map: MapLibreMap,
-  region: Region
-): string {
-  const mapCenter = map.getCenter();
-  const polygons =
-    region.geometry.geometry.type === "Polygon"
-      ? [region.geometry.geometry.coordinates]
-      : region.geometry.geometry.coordinates;
-
-  return polygons
-    .flatMap((polygon) =>
-      polygon.map((ring) => {
-        const sampledRing: number[][] = [];
-
-        for (let index = 0; index < ring.length - 1; index += 1) {
-          const [startLongitude, startLatitude] = ring[index];
-          const [endLongitude, endLatitude] = ring[index + 1];
-          const longitudeDelta =
-            ((endLongitude - startLongitude + 540) % 360) - 180;
-          const subdivisions = 5;
-
-          for (let step = 0; step < subdivisions; step += 1) {
-            const progress = step / subdivisions;
-            sampledRing.push([
-              startLongitude + longitudeDelta * progress,
-              startLatitude + (endLatitude - startLatitude) * progress
-            ]);
-          }
-        }
-
-        const allPointsAreVisible = sampledRing.every(
-          ([longitude, latitude]) =>
-            isOnVisibleHemisphere(
-              mapCenter.lng,
-              mapCenter.lat,
-              longitude,
-              latitude
-            )
-        );
-        let segmentIsOpen = false;
-
-        const path = sampledRing
-          .map(([longitude, latitude]) => {
-            const isVisible = isOnVisibleHemisphere(
-              mapCenter.lng,
-              mapCenter.lat,
-              longitude,
-              latitude
-            );
-
-            if (!isVisible) {
-              segmentIsOpen = false;
-              return "";
-            }
-
-            const projected = map.project([longitude, latitude]);
-            const command = segmentIsOpen ? "L" : "M";
-            segmentIsOpen = true;
-
-            return `${command}${projected.x.toFixed(
-              1
-            )},${projected.y.toFixed(1)}`;
-          })
-          .filter(Boolean)
-          .join(" ")
-          .concat(allPointsAreVisible ? " Z" : "");
-
-        return path;
-      })
-    )
-    .join(" ");
-}
-
-function isOnVisibleHemisphere(
-  centerLongitude: number,
-  centerLatitude: number,
-  longitude: number,
-  latitude: number
-): boolean {
-  const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
-  const centerLatitudeRadians = toRadians(centerLatitude);
-  const latitudeRadians = toRadians(latitude);
-  const longitudeDeltaRadians = toRadians(longitude - centerLongitude);
-  const facingDotProduct =
-    Math.sin(centerLatitudeRadians) * Math.sin(latitudeRadians) +
-    Math.cos(centerLatitudeRadians) *
-      Math.cos(latitudeRadians) *
-      Math.cos(longitudeDeltaRadians);
-
-  return facingDotProduct > 0.015;
-}
-
-function positionProjectedPin(
-  map: MapLibreMap,
-  element: HTMLDivElement | null,
-  point: [number, number] | null,
-  forceVisible = false
-): void {
-  if (!element || !point) return;
-
-  const mapCenter = map.getCenter();
-  const [latitude, longitude] = point;
-  const isVisible = isOnVisibleHemisphere(
-    mapCenter.lng,
-    mapCenter.lat,
-    longitude,
-    latitude
-  );
-
-  if (!forceVisible && !isVisible) {
-    element.style.opacity = "0";
-    return;
-  }
-
-  const projected = map.project([longitude, latitude]);
-  element.style.opacity = "1";
-  element.style.transform = `translate3d(${projected.x.toFixed(
-    1
-  )}px, ${projected.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+function createMarkerElement(
+  kind: "guess" | "center",
+  label: string
+): HTMLDivElement {
+  const element = document.createElement("div");
+  element.className = `globe-marker ${kind}`;
+  element.setAttribute("aria-label", label);
+  element.innerHTML = `<span aria-hidden="true"></span><small>${label}</small>`;
+  return element;
 }
 
 export default function GameMap({
@@ -464,18 +353,15 @@ export default function GameMap({
 }: GameMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const regionOverlayRef = useRef<SVGPathElement | null>(null);
-  const guessPinRef = useRef<HTMLDivElement | null>(null);
-  const centerPinRef = useRef<HTMLDivElement | null>(null);
+  const guessMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const centerMarkerRef = useRef<maplibregl.Marker | null>(null);
   const regionRef = useRef(region);
   const resultRef = useRef(result);
-  const selectedPointRef = useRef(selectedPoint);
   const onSelectRef = useRef(onSelect);
   const [mapReady, setMapReady] = useState(false);
 
   regionRef.current = region;
   resultRef.current = result;
-  selectedPointRef.current = selectedPoint;
   onSelectRef.current = onSelect;
 
   useEffect(() => {
@@ -507,35 +393,13 @@ export default function GameMap({
     );
     map.getCanvas().style.cursor = "crosshair";
 
-    const updateRegionOverlay = () => {
-      if (regionOverlayRef.current) {
-        regionOverlayRef.current.setAttribute(
-          "d",
-          createProjectedRegionPath(map, regionRef.current)
-        );
-      }
-
-      positionProjectedPin(
-        map,
-        guessPinRef.current,
-        selectedPointRef.current
-      );
-      positionProjectedPin(
-        map,
-        centerPinRef.current,
-        resultRef.current ? regionRef.current.center : null
-      );
-    };
     const cancelCameraAnimation = () => {
       map.stop();
     };
 
     map.on("load", () => {
       setMapReady(true);
-      updateRegionOverlay();
     });
-    map.on("render", updateRegionOverlay);
-    map.on("resize", updateRegionOverlay);
     containerRef.current.addEventListener(
       "pointerdown",
       cancelCameraAnimation
@@ -561,6 +425,8 @@ export default function GameMap({
     return () => {
       resizeObserver.disconnect();
       cancelCameraAnimation();
+      guessMarkerRef.current?.remove();
+      centerMarkerRef.current?.remove();
       map.remove();
       mapRef.current = null;
     };
@@ -575,11 +441,6 @@ export default function GameMap({
       createOutsideMask(region)
     );
     (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
-    regionOverlayRef.current?.setAttribute(
-      "d",
-      createProjectedRegionPath(map, region)
-    );
-    map.triggerRepaint();
     focusRegion(map, region, 1650);
   }, [mapReady, region]);
 
@@ -613,9 +474,33 @@ export default function GameMap({
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
+    guessMarkerRef.current?.remove();
+    guessMarkerRef.current = null;
+
+    if (selectedPoint) {
+      guessMarkerRef.current = new maplibregl.Marker({
+        element: createMarkerElement("guess", "Your guess"),
+        anchor: "center"
+      })
+        .setLngLat([selectedPoint[1], selectedPoint[0]])
+        .addTo(map);
+    }
+  }, [mapReady, selectedPoint]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    centerMarkerRef.current?.remove();
+    centerMarkerRef.current = null;
+
     if (result) {
-      positionProjectedPin(map, centerPinRef.current, region.center);
-      positionProjectedPin(map, guessPinRef.current, selectedPointRef.current);
+      centerMarkerRef.current = new maplibregl.Marker({
+        element: createMarkerElement("center", "Population center"),
+        anchor: "center"
+      })
+        .setLngLat([region.center[1], region.center[0]])
+        .addTo(map);
 
       const line: Feature<LineString> = {
         type: "Feature",
@@ -632,63 +517,11 @@ export default function GameMap({
     } else {
       (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
     }
-
-    map.triggerRepaint();
-  }, [mapReady, region, result]);
-
-  useEffect(() => {
-    if (!mapReady) return;
-    const map = mapRef.current;
-    if (!map) return;
-
-    positionProjectedPin(map, guessPinRef.current, selectedPoint);
-    map.triggerRepaint();
-  }, [mapReady, selectedPoint]);
-
-  useLayoutEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady || !result) return;
-
-    positionProjectedPin(
-      map,
-      centerPinRef.current,
-      region.center,
-      true
-    );
-    positionProjectedPin(
-      map,
-      guessPinRef.current,
-      selectedPointRef.current,
-      true
-    );
   }, [mapReady, region, result]);
 
   return (
     <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>
       <div ref={containerRef} className="globe-map" aria-label="Interactive globe" />
-      <svg className="globe-region-overlay" aria-hidden="true">
-        <path ref={regionOverlayRef} />
-      </svg>
-      {selectedPoint && (
-        <div
-          ref={guessPinRef}
-          className="globe-overlay-pin guess"
-          aria-label="Your guess"
-        >
-          <span aria-hidden="true" />
-          <small>Your guess</small>
-        </div>
-      )}
-      {result && (
-        <div
-          ref={centerPinRef}
-          className="globe-overlay-pin center"
-          aria-label="Population center"
-        >
-          <span aria-hidden="true" />
-          <small>Population center</small>
-        </div>
-      )}
       {!result && (
         <div className="map-instruction" aria-live="polite">
           {selectedPoint
