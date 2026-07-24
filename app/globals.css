@@ -442,9 +442,10 @@ button:focus-visible {
 }
 
 .globe-map-pin {
+  cursor: pointer;
   display: none;
   filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.5));
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .globe-map-pin .pin-halo {
@@ -479,7 +480,10 @@ button:focus-visible {
   text-anchor: middle;
 }
 
-.revealed .globe-map-pin .pin-label {
+.globe-map-pin:hover .pin-label,
+.globe-map-pin:focus .pin-label,
+.globe-map-pin:focus-visible .pin-label,
+.globe-map-pin.is-label-visible .pin-label {
   opacity: 1;
 }
 

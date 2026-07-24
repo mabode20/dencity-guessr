@@ -511,6 +511,9 @@ export default function GameMap({
   const resultRef = useRef(result);
   const onSelectRef = useRef(onSelect);
   const [mapReady, setMapReady] = useState(false);
+  const [openPin, setOpenPin] = useState<"guess" | "center" | null>(
+    null
+  );
 
   regionRef.current = region;
   selectedPointRef.current = selectedPoint;
@@ -690,9 +693,30 @@ export default function GameMap({
   return (
     <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>
       <div ref={containerRef} className="globe-map" aria-label="Interactive globe" />
-      <svg className="globe-region-outline" aria-hidden="true">
-        <path ref={regionOutlineRef} />
-        <g ref={guessPinRef} className="globe-map-pin guess">
+      <svg className="globe-region-outline">
+        <path ref={regionOutlineRef} aria-hidden="true" />
+        <g
+          ref={guessPinRef}
+          className={`globe-map-pin guess ${
+            openPin === "guess" ? "is-label-visible" : ""
+          }`}
+          role="button"
+          tabIndex={0}
+          aria-label="Your guess"
+          onClick={(event) => {
+            event.stopPropagation();
+            setOpenPin((current) =>
+              current === "guess" ? null : "guess"
+            );
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            setOpenPin((current) =>
+              current === "guess" ? null : "guess"
+            );
+          }}
+        >
           <circle className="pin-halo" r="13" />
           <circle className="pin-dot" r="8" />
           <g className="pin-label guess-label" transform="translate(-42 -48)">
@@ -700,7 +724,28 @@ export default function GameMap({
             <text x="42" y="18">Your guess</text>
           </g>
         </g>
-        <g ref={centerPinRef} className="globe-map-pin center">
+        <g
+          ref={centerPinRef}
+          className={`globe-map-pin center ${
+            openPin === "center" ? "is-label-visible" : ""
+          }`}
+          role="button"
+          tabIndex={0}
+          aria-label="Population center"
+          onClick={(event) => {
+            event.stopPropagation();
+            setOpenPin((current) =>
+              current === "center" ? null : "center"
+            );
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            setOpenPin((current) =>
+              current === "center" ? null : "center"
+            );
+          }}
+        >
           <circle className="pin-halo" r="14" />
           <circle className="pin-dot" r="9" />
           <g className="pin-label center-label" transform="translate(-65 -50)">
