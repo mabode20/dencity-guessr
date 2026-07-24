@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useRef,
-  useState
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import {
   type GeoJSONSource,
@@ -35,10 +29,6 @@ type GameMapProps = {
   mapMode: MapMode;
   onSelect: (point: [number, number]) => void;
   onMapModeChange: (mode: MapMode) => void;
-};
-
-export type GameMapHandle = {
-  showRegion: (region: Region) => void;
 };
 
 const countryOutlines = topojsonFeature(
@@ -350,11 +340,14 @@ function mercatorY(latitude: number): number {
   );
 }
 
-function getTargetZoom(map: MapLibreMap, region: Region): number {
+function getTargetZoom(
+  region: Region,
+  viewportWidth: number,
+  viewportHeight: number
+): number {
   const view = getRegionView(region);
-  const container = map.getContainer();
-  const availableWidth = Math.max(180, container.clientWidth - 176);
-  const availableHeight = Math.max(180, container.clientHeight - 176);
+  const availableWidth = Math.max(180, viewportWidth - 176);
+  const availableHeight = Math.max(180, viewportHeight - 176);
   const widthAtZoomZero = (view.longitudeSpan / 360) * 512;
   const heightAtZoomZero =
     Math.abs(
@@ -372,81 +365,6 @@ function getTargetZoom(map: MapLibreMap, region: Region): number {
     0.65,
     Math.min(3.25, Math.min(horizontalZoom, verticalZoom) - 0.55)
   );
-}
-
-function animateToRegion(
-  map: MapLibreMap,
-  region: Region,
-  duration = 1200
-): () => void {
-  const view = getRegionView(region);
-  const startCenter = map.getCenter();
-  const startZoom = map.getZoom();
-  const longitudeDelta =
-    ((view.center[0] - startCenter.lng + 540) % 360) - 180;
-  const latitudeDelta = view.center[1] - startCenter.lat;
-  const targetZoom = getTargetZoom(map, region);
-  const travelZoom = Math.min(0.85, startZoom, targetZoom);
-  const startedAt = performance.now();
-  let animationFrame = 0;
-  let completionTimer = 0;
-  let cancelled = false;
-
-  const interpolate = (start: number, end: number, progress: number) =>
-    start + (end - start) * progress;
-  const easeInOut = (progress: number) =>
-    progress * progress * (3 - 2 * progress);
-
-  map.stop();
-
-  const renderFrame = (now: number) => {
-    if (cancelled) return;
-
-    const progress = Math.min(1, (now - startedAt) / duration);
-    const easedProgress = easeInOut(progress);
-    const zoom =
-      progress < 0.42
-        ? interpolate(
-            startZoom,
-            travelZoom,
-            easeInOut(progress / 0.42)
-          )
-        : interpolate(
-            travelZoom,
-            targetZoom,
-            easeInOut((progress - 0.42) / 0.58)
-          );
-
-    map.jumpTo({
-      center: [
-        startCenter.lng + longitudeDelta * easedProgress,
-        startCenter.lat + latitudeDelta * easedProgress
-      ],
-      zoom,
-      bearing: 0,
-      pitch: 0
-    });
-
-    if (progress < 1) {
-      animationFrame = requestAnimationFrame(renderFrame);
-    } else {
-      map.setCenter(view.center);
-      map.setZoom(targetZoom);
-    }
-  };
-
-  animationFrame = requestAnimationFrame(renderFrame);
-  completionTimer = window.setTimeout(() => {
-    if (cancelled) return;
-    map.setCenter(view.center);
-    map.setZoom(targetZoom);
-  }, duration + 100);
-
-  return () => {
-    cancelled = true;
-    cancelAnimationFrame(animationFrame);
-    window.clearTimeout(completionTimer);
-  };
 }
 
 function createProjectedRegionPath(
@@ -549,25 +467,19 @@ function createMarkerElement(
   return element;
 }
 
-const GameMap = forwardRef<GameMapHandle, GameMapProps>(function GameMap(
-  {
-    region,
-    selectedPoint,
-    result,
-    mapMode,
-    onSelect,
-    onMapModeChange
-  },
-  forwardedRef
-) {
+export default function GameMap({
+  region,
+  selectedPoint,
+  result,
+  mapMode,
+  onSelect,
+  onMapModeChange
+}: GameMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const regionOutlineRef = useRef<SVGPathElement | null>(null);
   const guessMarkerRef = useRef<maplibregl.Marker | null>(null);
   const centerMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const cancelCameraAnimationRef = useRef<(() => void) | null>(null);
-  const showRegionRef = useRef<(nextRegion: Region) => void>(() => {});
-  const lastFocusedRegionIdRef = useRef<string | null>(null);
   const regionRef = useRef(region);
   const resultRef = useRef(result);
   const onSelectRef = useRef(onSelect);
@@ -577,31 +489,21 @@ const GameMap = forwardRef<GameMapHandle, GameMapProps>(function GameMap(
   resultRef.current = result;
   onSelectRef.current = onSelect;
 
-  useImperativeHandle(
-    forwardedRef,
-    () => ({
-      showRegion: (nextRegion: Region) => {
-        showRegionRef.current(nextRegion);
-      }
-    }),
-    []
-  );
-
   useEffect(() => {
     if (!containerRef.current) return;
 
     const initialView = getRegionView(regionRef.current);
-    const initialLongitude =
-      ((initialView.center[0] + 150 + 540) % 360) - 180;
+    const initialZoom = getTargetZoom(
+      regionRef.current,
+      containerRef.current.clientWidth,
+      containerRef.current.clientHeight
+    );
 
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: createGlobeStyle(regionRef.current, mapMode),
-      center: [
-        initialLongitude,
-        Math.max(-55, Math.min(55, -initialView.center[1] * 0.45))
-      ],
-      zoom: 0.75,
+      center: initialView.center,
+      zoom: initialZoom,
       minZoom: 0,
       maxZoom: 8,
       pitch: 0,
@@ -616,11 +518,6 @@ const GameMap = forwardRef<GameMapHandle, GameMapProps>(function GameMap(
     );
     map.getCanvas().style.cursor = "crosshair";
 
-    const cancelCameraAnimation = () => {
-      cancelCameraAnimationRef.current?.();
-      cancelCameraAnimationRef.current = null;
-      map.stop();
-    };
     const updateRegionOutline = () => {
       if (!regionOutlineRef.current) return;
       regionOutlineRef.current.setAttribute(
@@ -635,11 +532,6 @@ const GameMap = forwardRef<GameMapHandle, GameMapProps>(function GameMap(
     });
     map.on("render", updateRegionOutline);
     map.on("resize", updateRegionOutline);
-    containerRef.current.addEventListener(
-      "pointerdown",
-      cancelCameraAnimation
-    );
-
     map.on("click", (event: MapMouseEvent) => {
       if (resultRef.current) return;
 
@@ -659,7 +551,6 @@ const GameMap = forwardRef<GameMapHandle, GameMapProps>(function GameMap(
 
     return () => {
       resizeObserver.disconnect();
-      cancelCameraAnimation();
       guessMarkerRef.current?.remove();
       centerMarkerRef.current?.remove();
       map.remove();
@@ -671,31 +562,11 @@ const GameMap = forwardRef<GameMapHandle, GameMapProps>(function GameMap(
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    showRegionRef.current = (nextRegion: Region) => {
-      regionRef.current = nextRegion;
-      (map.getSource("region") as GeoJSONSource).setData(
-        nextRegion.geometry
-      );
-      (map.getSource("outside") as GeoJSONSource).setData(
-        createOutsideMask(nextRegion)
-      );
-      (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
-      regionOutlineRef.current?.setAttribute(
-        "d",
-        createProjectedRegionPath(map, nextRegion)
-      );
-      cancelCameraAnimationRef.current?.();
-      cancelCameraAnimationRef.current = animateToRegion(
-        map,
-        nextRegion,
-        1650
-      );
-      lastFocusedRegionIdRef.current = nextRegion.id;
-    };
-
-    if (lastFocusedRegionIdRef.current !== region.id) {
-      showRegionRef.current(region);
-    }
+    (map.getSource("region") as GeoJSONSource).setData(region.geometry);
+    (map.getSource("outside") as GeoJSONSource).setData(
+      createOutsideMask(region)
+    );
+    (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
   }, [mapReady, region]);
 
   useEffect(() => {
@@ -808,6 +679,4 @@ const GameMap = forwardRef<GameMapHandle, GameMapProps>(function GameMap(
       </div>
     </div>
   );
-});
-
-export default GameMap;
+}
