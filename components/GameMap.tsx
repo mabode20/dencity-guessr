@@ -482,7 +482,7 @@ function positionProjectedPin(
   }
 
   const projected = map.project([longitude, latitude]);
-  element.style.display = "";
+  element.style.display = "block";
   element.setAttribute(
     "transform",
     `translate(${projected.x.toFixed(1)} ${projected.y.toFixed(1)})`
