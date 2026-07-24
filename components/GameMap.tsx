@@ -456,15 +456,37 @@ function isOnVisibleHemisphere(
   return facingDotProduct > 0.015;
 }
 
-function createMarkerElement(
-  kind: "guess" | "center",
-  label: string
-): HTMLDivElement {
-  const element = document.createElement("div");
-  element.className = `globe-marker ${kind}`;
-  element.setAttribute("aria-label", label);
-  element.innerHTML = `<span aria-hidden="true"></span><small>${label}</small>`;
-  return element;
+function positionProjectedPin(
+  map: MapLibreMap,
+  element: SVGGElement | null,
+  point: [number, number] | null
+): void {
+  if (!element || !point) {
+    if (element) element.style.display = "none";
+    return;
+  }
+
+  const [latitude, longitude] = point;
+  const mapCenter = map.getCenter();
+
+  if (
+    !isOnVisibleHemisphere(
+      mapCenter.lng,
+      mapCenter.lat,
+      longitude,
+      latitude
+    )
+  ) {
+    element.style.display = "none";
+    return;
+  }
+
+  const projected = map.project([longitude, latitude]);
+  element.style.display = "";
+  element.setAttribute(
+    "transform",
+    `translate(${projected.x.toFixed(1)} ${projected.y.toFixed(1)})`
+  );
 }
 
 export default function GameMap({
@@ -478,14 +500,17 @@ export default function GameMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const regionOutlineRef = useRef<SVGPathElement | null>(null);
-  const guessMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const centerMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const guessPinRef = useRef<SVGGElement | null>(null);
+  const centerPinRef = useRef<SVGGElement | null>(null);
+  const updateMapOverlayRef = useRef<() => void>(() => {});
   const regionRef = useRef(region);
+  const selectedPointRef = useRef(selectedPoint);
   const resultRef = useRef(result);
   const onSelectRef = useRef(onSelect);
   const [mapReady, setMapReady] = useState(false);
 
   regionRef.current = region;
+  selectedPointRef.current = selectedPoint;
   resultRef.current = result;
   onSelectRef.current = onSelect;
 
@@ -518,20 +543,30 @@ export default function GameMap({
     );
     map.getCanvas().style.cursor = "crosshair";
 
-    const updateRegionOutline = () => {
-      if (!regionOutlineRef.current) return;
-      regionOutlineRef.current.setAttribute(
+    const updateMapOverlay = () => {
+      regionOutlineRef.current?.setAttribute(
         "d",
         createProjectedRegionPath(map, regionRef.current)
       );
+      positionProjectedPin(
+        map,
+        guessPinRef.current,
+        selectedPointRef.current
+      );
+      positionProjectedPin(
+        map,
+        centerPinRef.current,
+        resultRef.current ? regionRef.current.center : null
+      );
     };
+    updateMapOverlayRef.current = updateMapOverlay;
 
     map.on("load", () => {
       setMapReady(true);
-      updateRegionOutline();
+      updateMapOverlay();
     });
-    map.on("render", updateRegionOutline);
-    map.on("resize", updateRegionOutline);
+    map.on("render", updateMapOverlay);
+    map.on("resize", updateMapOverlay);
     map.on("click", (event: MapMouseEvent) => {
       if (resultRef.current) return;
 
@@ -551,10 +586,9 @@ export default function GameMap({
 
     return () => {
       resizeObserver.disconnect();
-      guessMarkerRef.current?.remove();
-      centerMarkerRef.current?.remove();
       map.remove();
       mapRef.current = null;
+      updateMapOverlayRef.current = () => {};
     };
   }, []);
 
@@ -599,34 +633,15 @@ export default function GameMap({
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    guessMarkerRef.current?.remove();
-    guessMarkerRef.current = null;
-
-    if (selectedPoint) {
-      guessMarkerRef.current = new maplibregl.Marker({
-        element: createMarkerElement("guess", "Your guess"),
-        anchor: "center"
-      })
-        .setLngLat([selectedPoint[1], selectedPoint[0]])
-        .addTo(map);
-    }
+    updateMapOverlayRef.current();
+    map.triggerRepaint();
   }, [mapReady, selectedPoint]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    centerMarkerRef.current?.remove();
-    centerMarkerRef.current = null;
-
     if (result) {
-      centerMarkerRef.current = new maplibregl.Marker({
-        element: createMarkerElement("center", "Population center"),
-        anchor: "center"
-      })
-        .setLngLat([region.center[1], region.center[0]])
-        .addTo(map);
-
       const line: Feature<LineString> = {
         type: "Feature",
         properties: {},
@@ -642,6 +657,8 @@ export default function GameMap({
     } else {
       (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
     }
+    updateMapOverlayRef.current();
+    map.triggerRepaint();
   }, [mapReady, region, result]);
 
   return (
@@ -649,6 +666,22 @@ export default function GameMap({
       <div ref={containerRef} className="globe-map" aria-label="Interactive globe" />
       <svg className="globe-region-outline" aria-hidden="true">
         <path ref={regionOutlineRef} />
+        <g ref={guessPinRef} className="globe-map-pin guess">
+          <circle className="pin-halo" r="13" />
+          <circle className="pin-dot" r="8" />
+          <g className="pin-label guess-label" transform="translate(-42 -48)">
+            <rect width="84" height="28" rx="8" />
+            <text x="42" y="18">Your guess</text>
+          </g>
+        </g>
+        <g ref={centerPinRef} className="globe-map-pin center">
+          <circle className="pin-halo" r="14" />
+          <circle className="pin-dot" r="9" />
+          <g className="pin-label center-label" transform="translate(-65 -50)">
+            <rect width="130" height="30" rx="8" />
+            <text x="65" y="19">Population center</text>
+          </g>
+        </g>
       </svg>
       {!result && (
         <div className="map-instruction" aria-live="polite">
