@@ -441,50 +441,19 @@ button:focus-visible {
   filter: invert(1);
 }
 
-.globe-map-pin {
-  cursor: pointer;
-  display: none;
-  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.5));
-  pointer-events: auto;
-}
-
-.globe-map-pin .pin-halo {
-  fill: white;
-  stroke: rgba(32, 36, 49, 0.55);
-  stroke-width: 2;
-}
-
-.globe-map-pin.guess .pin-dot {
-  fill: #2f6df6;
-}
-
-.globe-map-pin.center .pin-dot {
-  fill: var(--yellow);
-}
-
-.globe-map-pin .pin-label {
-  opacity: 0;
-  transition: opacity 160ms ease;
-}
-
-.globe-map-pin .pin-label rect {
-  fill: var(--road);
-  stroke: rgba(255, 255, 255, 0.25);
-  stroke-width: 1;
-}
-
-.globe-map-pin .pin-label text {
-  fill: white;
-  font-size: 11px;
+.pin-popup .maplibregl-popup-content {
+  background: var(--road);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+  color: white;
+  font-size: 0.7rem;
   font-weight: 850;
-  text-anchor: middle;
+  padding: 0.45rem 0.6rem;
 }
 
-.globe-map-pin:hover .pin-label,
-.globe-map-pin:focus .pin-label,
-.globe-map-pin:focus-visible .pin-label,
-.globe-map-pin.is-label-visible .pin-label {
-  opacity: 1;
+.pin-popup .maplibregl-popup-tip {
+  border-top-color: var(--road);
 }
 
 .map-instruction {

@@ -14,6 +14,7 @@ import type {
   Geometry,
   LineString,
   MultiPolygon,
+  Point,
   Polygon
 } from "geojson";
 import { feature as topojsonFeature } from "topojson-client";
@@ -40,6 +41,50 @@ const emptyLine: FeatureCollection<LineString> = {
   type: "FeatureCollection",
   features: []
 };
+
+type PinKind = "guess" | "center";
+
+type PinProperties = {
+  kind: PinKind;
+  label: string;
+};
+
+const emptyPins: FeatureCollection<Point, PinProperties> = {
+  type: "FeatureCollection",
+  features: []
+};
+
+function createPinData(
+  selectedPoint: [number, number] | null,
+  result: Guess | null,
+  region: Region
+): FeatureCollection<Point, PinProperties> {
+  const features: Feature<Point, PinProperties>[] = [];
+
+  if (selectedPoint) {
+    features.push({
+      type: "Feature",
+      properties: { kind: "guess", label: "Your guess" },
+      geometry: {
+        type: "Point",
+        coordinates: [selectedPoint[1], selectedPoint[0]]
+      }
+    });
+  }
+
+  if (result) {
+    features.push({
+      type: "Feature",
+      properties: { kind: "center", label: "Population center" },
+      geometry: {
+        type: "Point",
+        coordinates: [region.center[1], region.center[0]]
+      }
+    });
+  }
+
+  return { type: "FeatureCollection", features };
+}
 
 function createOutsideMask(region: Region): Feature<Polygon> {
   const regionRing =
@@ -121,6 +166,10 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
       resultLine: {
         type: "geojson",
         data: emptyLine
+      },
+      pins: {
+        type: "geojson",
+        data: emptyPins
       }
     },
     layers: [
@@ -214,6 +263,42 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
           "line-width": 3,
           "line-opacity": 0.9,
           "line-dasharray": [2, 3]
+        }
+      },
+      {
+        id: "pin-halo",
+        type: "circle",
+        source: "pins",
+        paint: {
+          "circle-radius": 13,
+          "circle-color": "#ffffff",
+          "circle-stroke-color": "rgba(32, 36, 49, 0.55)",
+          "circle-stroke-width": 2,
+          "circle-pitch-alignment": "viewport",
+          "circle-pitch-scale": "viewport"
+        }
+      },
+      {
+        id: "pin-core",
+        type: "circle",
+        source: "pins",
+        paint: {
+          "circle-radius": [
+            "match",
+            ["get", "kind"],
+            "center",
+            9,
+            8
+          ],
+          "circle-color": [
+            "match",
+            ["get", "kind"],
+            "center",
+            "#ffd447",
+            "#2f6df6"
+          ],
+          "circle-pitch-alignment": "viewport",
+          "circle-pitch-scale": "viewport"
         }
       }
     ]
@@ -456,39 +541,6 @@ function isOnVisibleHemisphere(
   return facingDotProduct > 0.015;
 }
 
-function positionProjectedPin(
-  map: MapLibreMap,
-  element: SVGGElement | null,
-  point: [number, number] | null
-): void {
-  if (!element || !point) {
-    if (element) element.style.display = "none";
-    return;
-  }
-
-  const [latitude, longitude] = point;
-  const mapCenter = map.getCenter();
-
-  if (
-    !isOnVisibleHemisphere(
-      mapCenter.lng,
-      mapCenter.lat,
-      longitude,
-      latitude
-    )
-  ) {
-    element.style.display = "none";
-    return;
-  }
-
-  const projected = map.project([longitude, latitude]);
-  element.style.display = "block";
-  element.setAttribute(
-    "transform",
-    `translate(${projected.x.toFixed(1)} ${projected.y.toFixed(1)})`
-  );
-}
-
 export default function GameMap({
   region,
   selectedPoint,
@@ -500,24 +552,14 @@ export default function GameMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const regionOutlineRef = useRef<SVGPathElement | null>(null);
-  const guessPinRef = useRef<SVGGElement | null>(null);
-  const centerPinRef = useRef<SVGGElement | null>(null);
-  const updateMapOverlayRef = useRef<() => void>(() => {});
+  const popupRef = useRef<maplibregl.Popup | null>(null);
+  const pinnedLabelRef = useRef<PinKind | null>(null);
   const regionRef = useRef(region);
-  const selectedPointRef = useRef(selectedPoint);
-  const centerPointRef = useRef<[number, number] | null>(
-    result ? region.center : null
-  );
   const resultRef = useRef(result);
   const onSelectRef = useRef(onSelect);
   const [mapReady, setMapReady] = useState(false);
-  const [openPin, setOpenPin] = useState<"guess" | "center" | null>(
-    null
-  );
 
   regionRef.current = region;
-  selectedPointRef.current = selectedPoint;
-  centerPointRef.current = result ? region.center : null;
   resultRef.current = result;
   onSelectRef.current = onSelect;
 
@@ -550,30 +592,76 @@ export default function GameMap({
     );
     map.getCanvas().style.cursor = "crosshair";
 
-    const updateMapOverlay = () => {
+    const updateRegionOutline = () => {
       regionOutlineRef.current?.setAttribute(
         "d",
         createProjectedRegionPath(map, regionRef.current)
       );
-      positionProjectedPin(
-        map,
-        guessPinRef.current,
-        selectedPointRef.current
-      );
-      positionProjectedPin(
-        map,
-        centerPinRef.current,
-        centerPointRef.current
-      );
     };
-    updateMapOverlayRef.current = updateMapOverlay;
+    const popup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 18,
+      className: "pin-popup"
+    });
+    popupRef.current = popup;
+    const showPinPopup = (
+      kind: PinKind,
+      coordinates: [number, number],
+      label: string
+    ) => {
+      popup.setLngLat(coordinates).setText(label).addTo(map);
+      map.getCanvas().dataset.hoveredPin = kind;
+    };
 
     map.on("load", () => {
       setMapReady(true);
-      updateMapOverlay();
+      updateRegionOutline();
     });
-    map.on("render", updateMapOverlay);
-    map.on("resize", updateMapOverlay);
+    map.on("render", updateRegionOutline);
+    map.on("resize", updateRegionOutline);
+    map.on("mouseenter", "pin-core", (event) => {
+      map.getCanvas().style.cursor = "pointer";
+      if (pinnedLabelRef.current || !event.features?.[0]) return;
+
+      const feature = event.features[0] as unknown as Feature<
+        Point,
+        PinProperties
+      >;
+      const [longitude, latitude] = feature.geometry.coordinates;
+      showPinPopup(
+        feature.properties.kind,
+        [longitude, latitude],
+        feature.properties.label
+      );
+    });
+    map.on("mouseleave", "pin-core", () => {
+      map.getCanvas().style.cursor = "crosshair";
+      if (pinnedLabelRef.current) return;
+      popup.remove();
+      delete map.getCanvas().dataset.hoveredPin;
+    });
+    map.on("click", "pin-core", (event) => {
+      const feature = event.features?.[0] as unknown as
+        | Feature<Point, PinProperties>
+        | undefined;
+      if (!feature) return;
+
+      const kind = feature.properties.kind;
+      if (pinnedLabelRef.current === kind) {
+        pinnedLabelRef.current = null;
+        popup.remove();
+        return;
+      }
+
+      const [longitude, latitude] = feature.geometry.coordinates;
+      pinnedLabelRef.current = kind;
+      showPinPopup(
+        kind,
+        [longitude, latitude],
+        feature.properties.label
+      );
+    });
     map.on("click", (event: MapMouseEvent) => {
       if (resultRef.current) return;
 
@@ -593,9 +681,11 @@ export default function GameMap({
 
     return () => {
       resizeObserver.disconnect();
+      popup.remove();
       map.remove();
       mapRef.current = null;
-      updateMapOverlayRef.current = () => {};
+      popupRef.current = null;
+      pinnedLabelRef.current = null;
     };
   }, []);
 
@@ -608,6 +698,7 @@ export default function GameMap({
       createOutsideMask(region)
     );
     (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
+    (map.getSource("pins") as GeoJSONSource).setData(emptyPins);
   }, [mapReady, region]);
 
   useEffect(() => {
@@ -640,24 +731,6 @@ export default function GameMap({
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    updateMapOverlayRef.current();
-    map.triggerRepaint();
-  }, [mapReady, selectedPoint]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-    let nextFrame = 0;
-
-    centerPointRef.current = result ? region.center : null;
-    const updateCenterPin = () => {
-      positionProjectedPin(
-        map,
-        centerPinRef.current,
-        centerPointRef.current
-      );
-    };
-
     if (result) {
       const line: Feature<LineString> = {
         type: "Feature",
@@ -671,94 +744,19 @@ export default function GameMap({
         }
       };
       (map.getSource("resultLine") as GeoJSONSource).setData(line);
-
-      const currentZoom = map.getZoom();
-      map.setZoom(currentZoom + 0.000001);
     } else {
       (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
     }
-    updateCenterPin();
-    updateMapOverlayRef.current();
-    map.triggerRepaint();
-
-    nextFrame = requestAnimationFrame(() => {
-      if (result) {
-        map.setZoom(map.getZoom() - 0.000001);
-      }
-      updateCenterPin();
-      map.triggerRepaint();
-    });
-    map.once("idle", updateCenterPin);
-
-    return () => {
-      cancelAnimationFrame(nextFrame);
-      map.off("idle", updateCenterPin);
-    };
-  }, [mapReady, region, result]);
+    (map.getSource("pins") as GeoJSONSource).setData(
+      createPinData(selectedPoint, result, region)
+    );
+  }, [mapReady, region, result, selectedPoint]);
 
   return (
     <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>
       <div ref={containerRef} className="globe-map" aria-label="Interactive globe" />
-      <svg className="globe-region-outline">
-        <path ref={regionOutlineRef} aria-hidden="true" />
-        <g
-          ref={guessPinRef}
-          className={`globe-map-pin guess ${
-            openPin === "guess" ? "is-label-visible" : ""
-          }`}
-          role="button"
-          tabIndex={0}
-          aria-label="Your guess"
-          onClick={(event) => {
-            event.stopPropagation();
-            setOpenPin((current) =>
-              current === "guess" ? null : "guess"
-            );
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" && event.key !== " ") return;
-            event.preventDefault();
-            setOpenPin((current) =>
-              current === "guess" ? null : "guess"
-            );
-          }}
-        >
-          <circle className="pin-halo" r="13" />
-          <circle className="pin-dot" r="8" />
-          <g className="pin-label guess-label" transform="translate(-42 -48)">
-            <rect width="84" height="28" rx="8" />
-            <text x="42" y="18">Your guess</text>
-          </g>
-        </g>
-        <g
-          ref={centerPinRef}
-          className={`globe-map-pin center ${
-            openPin === "center" ? "is-label-visible" : ""
-          }`}
-          role="button"
-          tabIndex={0}
-          aria-label="Population center"
-          onClick={(event) => {
-            event.stopPropagation();
-            setOpenPin((current) =>
-              current === "center" ? null : "center"
-            );
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" && event.key !== " ") return;
-            event.preventDefault();
-            setOpenPin((current) =>
-              current === "center" ? null : "center"
-            );
-          }}
-        >
-          <circle className="pin-halo" r="14" />
-          <circle className="pin-dot" r="9" />
-          <g className="pin-label center-label" transform="translate(-65 -50)">
-            <rect width="130" height="30" rx="8" />
-            <text x="65" y="19">Population center</text>
-          </g>
-        </g>
+      <svg className="globe-region-outline" aria-hidden="true">
+        <path ref={regionOutlineRef} />
       </svg>
       {!result && (
         <div className="map-instruction" aria-live="polite">
