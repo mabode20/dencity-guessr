@@ -505,12 +505,16 @@ export default function GameMap({
   const updateMapOverlayRef = useRef<() => void>(() => {});
   const regionRef = useRef(region);
   const selectedPointRef = useRef(selectedPoint);
+  const centerPointRef = useRef<[number, number] | null>(
+    result ? region.center : null
+  );
   const resultRef = useRef(result);
   const onSelectRef = useRef(onSelect);
   const [mapReady, setMapReady] = useState(false);
 
   regionRef.current = region;
   selectedPointRef.current = selectedPoint;
+  centerPointRef.current = result ? region.center : null;
   resultRef.current = result;
   onSelectRef.current = onSelect;
 
@@ -556,7 +560,7 @@ export default function GameMap({
       positionProjectedPin(
         map,
         centerPinRef.current,
-        resultRef.current ? regionRef.current.center : null
+        centerPointRef.current
       );
     };
     updateMapOverlayRef.current = updateMapOverlay;
@@ -640,6 +644,16 @@ export default function GameMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
+    let nextFrame = 0;
+
+    centerPointRef.current = result ? region.center : null;
+    const updateCenterPin = () => {
+      positionProjectedPin(
+        map,
+        centerPinRef.current,
+        centerPointRef.current
+      );
+    };
 
     if (result) {
       const line: Feature<LineString> = {
@@ -657,8 +671,20 @@ export default function GameMap({
     } else {
       (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
     }
+    updateCenterPin();
     updateMapOverlayRef.current();
     map.triggerRepaint();
+
+    nextFrame = requestAnimationFrame(() => {
+      updateCenterPin();
+      map.triggerRepaint();
+    });
+    map.once("idle", updateCenterPin);
+
+    return () => {
+      cancelAnimationFrame(nextFrame);
+      map.off("idle", updateCenterPin);
+    };
   }, [mapReady, region, result]);
 
   return (
