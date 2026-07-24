@@ -14,7 +14,6 @@ import type {
   Geometry,
   LineString,
   MultiPolygon,
-  Point,
   Polygon
 } from "geojson";
 import { feature as topojsonFeature } from "topojson-client";
@@ -38,11 +37,6 @@ const countryOutlines = topojsonFeature(
 ) as unknown as FeatureCollection<Geometry>;
 
 const emptyLine: FeatureCollection<LineString> = {
-  type: "FeatureCollection",
-  features: []
-};
-
-const emptyPoint: FeatureCollection<Point> = {
   type: "FeatureCollection",
   features: []
 };
@@ -127,10 +121,6 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
       resultLine: {
         type: "geojson",
         data: emptyLine
-      },
-      centerPoint: {
-        type: "geojson",
-        data: emptyPoint
       }
     },
     layers: [
@@ -224,19 +214,6 @@ function createGlobeStyle(region: Region, mapMode: MapMode): StyleSpecification 
           "line-width": 3,
           "line-opacity": 0.9,
           "line-dasharray": [2, 3]
-        }
-      },
-      {
-        id: "center-point",
-        type: "circle",
-        source: "centerPoint",
-        paint: {
-          "circle-radius": 10,
-          "circle-color": "#ffd447",
-          "circle-stroke-color": "#ffffff",
-          "circle-stroke-width": 4,
-          "circle-opacity": 1,
-          "circle-stroke-opacity": 1
         }
       }
     ]
@@ -682,14 +659,6 @@ export default function GameMap({
     };
 
     if (result) {
-      const centerPoint: Feature<Point> = {
-        type: "Feature",
-        properties: {},
-        geometry: {
-          type: "Point",
-          coordinates: [region.center[1], region.center[0]]
-        }
-      };
       const line: Feature<LineString> = {
         type: "Feature",
         properties: {},
@@ -701,14 +670,11 @@ export default function GameMap({
           ]
         }
       };
-      (map.getSource("centerPoint") as GeoJSONSource).setData(
-        centerPoint
-      );
       (map.getSource("resultLine") as GeoJSONSource).setData(line);
+
+      const currentZoom = map.getZoom();
+      map.setZoom(currentZoom + 0.000001);
     } else {
-      (map.getSource("centerPoint") as GeoJSONSource).setData(
-        emptyPoint
-      );
       (map.getSource("resultLine") as GeoJSONSource).setData(emptyLine);
     }
     updateCenterPin();
@@ -716,6 +682,9 @@ export default function GameMap({
     map.triggerRepaint();
 
     nextFrame = requestAnimationFrame(() => {
+      if (result) {
+        map.setZoom(map.getZoom() - 0.000001);
+      }
       updateCenterPin();
       map.triggerRepaint();
     });
@@ -783,7 +752,8 @@ export default function GameMap({
             );
           }}
         >
-          <circle className="pin-hit-target" r="14" />
+          <circle className="pin-halo" r="14" />
+          <circle className="pin-dot" r="9" />
           <g className="pin-label center-label" transform="translate(-65 -50)">
             <rect width="130" height="30" rx="8" />
             <text x="65" y="19">Population center</text>
