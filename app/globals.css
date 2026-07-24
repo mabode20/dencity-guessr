@@ -458,8 +458,9 @@ button:focus-visible {
   fill: #2f6df6;
 }
 
-.globe-map-pin.center .pin-dot {
-  fill: var(--yellow);
+.globe-map-pin.center .pin-hit-target {
+  fill: transparent;
+  pointer-events: all;
 }
 
 .globe-map-pin .pin-label {
