@@ -15,6 +15,13 @@ export type Region = {
   landFraction: number;
   epoch: number;
   resolutionMeters: number;
+  boundaryType?: "country" | "countries" | "subnational";
+  memberCount?: number;
+  memberBoundaryIds?: string[];
+  geographicCenter?: [number, number];
+  populationCenterOffsetKm?: number;
+  populationCenterOffsetRatio?: number;
+  centerOffsetBand?: "near" | "middle" | "far";
   geometry: RegionGeometry;
 };
 
@@ -31,6 +38,9 @@ export type RoundResult = {
 
 export const ROUND_COUNT = 5;
 export const MAX_ROUND_SCORE = 1000;
+const PERFECT_SCORE_TOLERANCE = 0.02;
+const SCORE_CURVE_STEEPNESS = 2.6;
+const SCORE_CURVE_EXPONENT = 1.25;
 
 export function shuffle<T>(items: T[]): T[] {
   const result = [...items];
@@ -98,8 +108,17 @@ export function getGeometrySpanKm(region: Region): number {
 export function scoreGuess(region: Region, point: [number, number]): Guess {
   const distanceKm = getDistanceKm(point, region.center);
   const regionSpanKm = getGeometrySpanKm(region);
+  const normalizedDistance = distanceKm / regionSpanKm;
+  const scoredDistance = Math.max(
+    0,
+    normalizedDistance - PERFECT_SCORE_TOLERANCE
+  );
   const score = Math.round(
-    MAX_ROUND_SCORE * Math.exp((-4.2 * distanceKm) / regionSpanKm)
+    MAX_ROUND_SCORE *
+      Math.exp(
+        -SCORE_CURVE_STEEPNESS *
+          scoredDistance ** SCORE_CURVE_EXPONENT
+      )
   );
 
   return {

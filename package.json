@@ -7,13 +7,16 @@
     "build": "next build",
     "start": "next start",
     "generate:data": "node scripts/generate-game-data.mjs",
+    "generate:borders": "node scripts/generate-border-game-data.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "maplibre-gl": "^6.0.0",
+    "d3-geo": "^3.1.1",
+    "globe.gl": "^2.46.1",
     "next": "^16.2.11",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "us-atlas": "^3.0.1"
   },
   "devDependencies": {
     "@turf/boolean-point-in-polygon": "^7.2.0",

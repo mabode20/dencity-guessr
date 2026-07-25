@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import GameMap, { type MapMode } from "@/components/GameMap";
 import gameData from "@/data/game-data.json";
+import borderGameData from "@/data/border-game-data.json";
 import {
   formatDistance,
   MAX_ROUND_SCORE,
@@ -16,8 +17,46 @@ import {
 } from "@/lib/game";
 
 type Screen = "landing" | "playing" | "summary";
+type RegionMode = "borders" | "random";
 
-const allRegions = gameData.regions as Region[];
+const randomShapeRegions = gameData.regions as Region[];
+const borderRegions = borderGameData.regions as Region[];
+
+function createCenterMixRounds(regions: Region[]): Region[] {
+  const hasOffsetBands = regions.some(({ centerOffsetBand }) =>
+    Boolean(centerOffsetBand)
+  );
+  if (!hasOffsetBands) return shuffle(regions).slice(0, ROUND_COUNT);
+
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const candidateRounds = shuffle(regions).slice(0, ROUND_COUNT);
+    const farRegionCount = candidateRounds.filter(
+      ({ centerOffsetBand }) => centerOffsetBand === "far"
+    ).length;
+    const hasNearRegion = candidateRounds.some(
+      ({ centerOffsetBand }) => centerOffsetBand === "near"
+    );
+
+    if (farRegionCount >= 3 && hasNearRegion) {
+      return candidateRounds;
+    }
+  }
+
+  const guaranteedRegions = [
+    ...shuffle(
+      regions.filter(({ centerOffsetBand }) => centerOffsetBand === "far")
+    ).slice(0, 3),
+    ...shuffle(
+      regions.filter(({ centerOffsetBand }) => centerOffsetBand === "near")
+    ).slice(0, 1)
+  ];
+  const guaranteedIds = new Set(guaranteedRegions.map(({ id }) => id));
+  const finalRegion = shuffle(
+    regions.filter(({ id }) => !guaranteedIds.has(id))
+  )[0];
+
+  return shuffle([...guaranteedRegions, finalRegion]);
+}
 
 export default function Game() {
   const [screen, setScreen] = useState<Screen>("landing");
@@ -29,6 +68,7 @@ export default function Game() {
   const [showHowTo, setShowHowTo] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [mapMode, setMapMode] = useState<MapMode>("hard");
+  const [regionMode, setRegionMode] = useState<RegionMode>("borders");
 
   const region = rounds[roundIndex];
   const totalScore = useMemo(
@@ -37,7 +77,11 @@ export default function Game() {
   );
 
   function startGame() {
-    setRounds(shuffle(allRegions).slice(0, ROUND_COUNT));
+    setRounds(
+      regionMode === "borders"
+        ? createCenterMixRounds(borderRegions)
+        : shuffle(randomShapeRegions).slice(0, ROUND_COUNT)
+    );
     setRoundIndex(0);
     setSelectedPoint(null);
     setCurrentResult(null);
@@ -88,9 +132,29 @@ export default function Game() {
             <span>Den<span className="city-accent">city</span></span>
             <span>Guessr</span>
           </h1>
+          <div className="region-mode-selector" aria-label="Region style">
+            <button
+              type="button"
+              className={regionMode === "borders" ? "active" : ""}
+              aria-pressed={regionMode === "borders"}
+              onClick={() => setRegionMode("borders")}
+            >
+              Borders
+              <small>Countries &amp; states</small>
+            </button>
+            <button
+              type="button"
+              className={regionMode === "random" ? "active" : ""}
+              aria-pressed={regionMode === "random"}
+              onClick={() => setRegionMode("random")}
+            >
+              Random shapes
+              <small>Original mode</small>
+            </button>
+          </div>
           <div className="hero-actions">
             <button className="primary-button hero-button" onClick={startGame}>
-              Play random game
+              Play game
               <span aria-hidden="true">→</span>
             </button>
             <button className="secondary-button" onClick={() => setShowHowTo(true)}>
@@ -136,14 +200,24 @@ export default function Game() {
                       {formatDistance(currentResult.distanceKm)} from the center
                     </p>
                     <p className="support-copy">
-                      The yellow marker is the population-weighted center. Your blue marker was the guess.
+                      The yellow marker is the population-weighted center. Your
+                      blue marker was the guess.
+                      {region.populationCenterOffsetKm !== undefined && (
+                        <>
+                          {" "}
+                          The population center is{" "}
+                          {formatDistance(region.populationCenterOffsetKm)} from
+                          the region&apos;s unweighted geographic center.
+                        </>
+                      )}
                     </p>
                   </>
                 ) : (
                   <>
                     <h2>Where is the population center of the highlighted region?</h2>
                     <p className="support-copy">
-                      Place your marker inside the highlighted boundary.
+                      Place your marker anywhere on the globe. For island
+                      regions, the population center may be over water.
                     </p>
                   </>
                 )}
@@ -231,8 +305,16 @@ export default function Game() {
             </p>
             <p>
               In each round, select where you think the population center of the
-              highlighted region is located. There are five rounds. Each round is
-              worth up to 1,000 points, and closer guesses earn more points.
+              highlighted region is located. You may select land or water because
+              a region&apos;s population-weighted center can fall outside its
+              borders. There are five rounds. Each round is worth up to 1,000
+              points, and closer guesses earn more points.
+            </p>
+            <p>
+              Borders mode is the default. A highlighted region may be one
+              country, a group of neighboring countries, or a group of
+              territories within a country, such as several U.S. states. Random
+              Shapes keeps the original generated-region game.
             </p>
             <p>
               Hard mode is the default: it shows satellite imagery and country
@@ -259,22 +341,19 @@ export default function Game() {
             >
               GHS-POP R2023A
             </a>{" "}
-            at 1 km resolution. Each target is the population-weighted center of
-            every GHSL raster cell inside its generated region. Country outlines
+            at 1 km resolution. Each target is the population-weighted center
+            calculated from GHSL raster cells inside its region. Country outlines
             come from{" "}
             <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">
               Natural Earth
             </a>{" "}
-            satellite imagery comes from{" "}
+            and U.S. state boundaries come from the U.S. Census Bureau through
+            the us-atlas dataset.{" "}
+            Satellite imagery comes from{" "}
             <a href="https://cloudless.eox.at/" target="_blank" rel="noreferrer">
               EOxCloudless
             </a>{" "}
-            using modified Copernicus Sentinel data from 2020. The Easy-mode
-            label overlay uses{" "}
-            <a href="https://www.openstreetmap.org/" target="_blank" rel="noreferrer">
-              OpenStreetMap
-            </a>{" "}
-            data rendered by EOX and MapServer.
+            using modified Copernicus Sentinel data from 2020.
           </p>
           <p className="modal-note">
             Source: Schiavina, Freire, Carioli &amp; MacManus, GHS-POP R2023A,
