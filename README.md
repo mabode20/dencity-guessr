@@ -41,8 +41,9 @@ site's environment-variable settings. The challenge date is calculated in
 
 ## Data methodology
 
-The game contains 500 border regions: 405 connected country groups, 80
-connected groups of U.S. states, and 15 connected worldwide state/province
+The game contains 500 border regions, each covering at least 100,000 km²:
+406 connected country groups, 80
+connected groups of U.S. states, and 14 connected worldwide state/province
 groups. There are no single-country or single-state rounds. The catalogue
 supports Whole World, USA, North America, South America, Europe, Africa, Asia,
 and Oceania filters; Antarctica is omitted. Shared TopoJSON arcs are merged so

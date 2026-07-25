@@ -43,7 +43,10 @@ const areaOptions: { value: Area; label: string }[] = [
   { value: "oceania", label: "Oceania" }
 ];
 
-const borderRegions = borderGameData.regions as Region[];
+const MINIMUM_BORDER_REGION_AREA_KM2 = 100_000;
+const borderRegions = (borderGameData.regions as Region[]).filter(
+  ({ areaKm2 }) => areaKm2 >= MINIMUM_BORDER_REGION_AREA_KM2
+);
 
 function createCenterMixRounds(regions: Region[], seed?: string): Region[] {
   const randomize = (items: Region[], suffix: string) =>
@@ -447,55 +450,10 @@ export default function Game() {
 
           <div className="game-layout">
             <section className="prompt-card glass-panel">
-              <div>
-                <p className="eyebrow">Round {roundIndex + 1} of {ROUND_COUNT}</p>
-                {currentResult ? (
-                  <>
-                    <h2>{currentResult.score.toLocaleString()} <small>/ {MAX_ROUND_SCORE.toLocaleString()}</small></h2>
-                    <p className={`result-callout ${scoreTone(currentResult.score)}`}>
-                      {formatDistance(currentResult.distanceKm)} from the center
-                    </p>
-                    <p className="support-copy">
-                      The yellow marker is the population-weighted center. Your
-                      blue marker was the guess.
-                      {region.populationCenterOffsetKm !== undefined && (
-                        <>
-                          {" "}
-                          The population center is{" "}
-                          {formatDistance(region.populationCenterOffsetKm)} from
-                          the region&apos;s unweighted geographic center.
-                        </>
-                      )}
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <h2>Where is the population center of the highlighted region?</h2>
-                    <p className="support-copy">
-                      Place your marker anywhere on the globe. For island
-                      regions, the population center may be over water.
-                    </p>
-                  </>
-                )}
-              </div>
-
-              <div className="prompt-actions">
-                {currentResult ? (
-                  <button className="primary-button full-button" onClick={continueGame}>
-                    {roundIndex === ROUND_COUNT - 1 ? "See final score" : "Next region"}
-                    <span aria-hidden="true">→</span>
-                  </button>
-                ) : (
-                  <button
-                    className="primary-button full-button"
-                    onClick={submitGuess}
-                    disabled={!selectedPoint}
-                  >
-                    Lock in guess
-                    <span aria-hidden="true">◎</span>
-                  </button>
-                )}
-              </div>
+              <p className="round-title">Round {roundIndex + 1} of {ROUND_COUNT}</p>
+              <p className="round-prompt">
+                Select the population center of the outlined region.
+              </p>
             </section>
 
             <section className="map-card glass-panel" aria-label={`Map of ${region.name}`}>
@@ -506,6 +464,45 @@ export default function Game() {
                 result={currentResult}
                 onSelect={setSelectedPoint}
               />
+              <div className="map-controls">
+                {currentResult ? (
+                  <>
+                    <div
+                      className={`map-result-pill ${scoreTone(currentResult.score)}`}
+                      aria-live="polite"
+                    >
+                      {currentResult.score.toLocaleString()} /{" "}
+                      {MAX_ROUND_SCORE.toLocaleString()} ·{" "}
+                      {formatDistance(currentResult.distanceKm)} away
+                    </div>
+                    <button
+                      className="primary-button map-action-button"
+                      onClick={continueGame}
+                    >
+                      {roundIndex === ROUND_COUNT - 1
+                        ? "See final score"
+                        : "Next region"}
+                      <span aria-hidden="true">→</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="map-instruction" aria-live="polite">
+                      {selectedPoint
+                        ? "Drag to spin · Tap elsewhere to adjust"
+                        : "Drag to spin · Tap anywhere to place your guess"}
+                    </div>
+                    <button
+                      className="primary-button map-action-button map-lock-button"
+                      onClick={submitGuess}
+                      disabled={!selectedPoint}
+                    >
+                      Lock in guess
+                      <span aria-hidden="true">◎</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </section>
           </div>
         </section>
@@ -539,9 +536,11 @@ export default function Game() {
               ))}
             </ol>
             <div className="summary-actions">
-              <button className="primary-button" onClick={startGame}>
-                Play again <span aria-hidden="true">↻</span>
-              </button>
+              {sessionType !== "daily" && (
+                <button className="primary-button" onClick={startGame}>
+                  Play again <span aria-hidden="true">↻</span>
+                </button>
+              )}
               <button className="secondary-button" onClick={goHome}>Home</button>
               <button className="secondary-button" onClick={shareScore}>
                 Share score
@@ -574,16 +573,6 @@ export default function Game() {
               a region&apos;s population-weighted center can fall outside its
               borders. There are five rounds. Each round is worth up to 1,000
               points, and closer guesses earn more points.
-            </p>
-            <p>
-              Every highlighted region combines at least two neighboring states,
-              provinces, or countries, and shared internal lines are removed.
-              World Region games can cover the whole world, the USA, or one
-              continent. Antarctica is omitted.
-            </p>
-            <p>
-              The globe shows satellite imagery and country outlines without
-              city names. Drag the globe to spin it.
             </p>
             <p>
               The Daily Challenge gives everyone the same five Whole World
@@ -684,11 +673,11 @@ function DensityExample() {
           strokeWidth="4"
           strokeLinejoin="round"
         />
-        <g className="density-center-marker" transform="translate(337 170)">
+        <g className="density-center-marker" transform="translate(390 170)">
           <circle r="14" fill="#ffd447" stroke="#202431" strokeWidth="5" />
           <circle r="3.5" fill="#202431" />
         </g>
-        <path d="M346 164 391 139" stroke="#fff9ec" strokeWidth="2" />
+        <path d="M399 164 421 147" stroke="#fff9ec" strokeWidth="2" />
         <rect x="387" y="111" width="152" height="36" rx="12" fill="#202431" />
         <text x="463" y="134" textAnchor="middle" fill="#fff9ec" fontSize="14" fontWeight="800">
           Population center
@@ -699,7 +688,6 @@ function DensityExample() {
           <text x="232" y="34" textAnchor="end" fill="#fff9ec" fontSize="13">Higher density</text>
         </g>
       </svg>
-      <figcaption>Illustrative population density—not a real region</figcaption>
     </figure>
   );
 }

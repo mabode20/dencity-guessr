@@ -99,10 +99,10 @@ function getCameraAltitude(region: Region): number {
 }
 
 function getMarkerRadius(altitude: number, kind: NativePoint["kind"]): number {
-  const wideViewBoost = Math.max(0, altitude - 0.9) * 0.17;
+  const clampedAltitude = Math.max(0.35, Math.min(2.05, altitude));
   const zoomAdjustedRadius = Math.max(
-    0.09,
-    Math.min(0.5, altitude * 0.185 + wideViewBoost)
+    0.08,
+    Math.min(1, 0.08 + 0.22 * clampedAltitude ** 2)
   );
 
   if (kind === "center-halo") return zoomAdjustedRadius * 1.42;
@@ -349,13 +349,6 @@ export default function GameMap({
         >
           {activePointLabel}
         </button>
-      )}
-      {!result && (
-        <div className="map-instruction" aria-live="polite">
-          {selectedPoint
-            ? "Drag to spin · Tap elsewhere to adjust"
-            : "Drag to spin · Tap anywhere to place your guess"}
-        </div>
       )}
     </div>
   );

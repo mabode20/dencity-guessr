@@ -48,6 +48,7 @@ const legacyCachePath = path.join(
   "border-component-cache-solid-regions.json"
 );
 const regionCount = Number(process.env.BORDER_REGION_COUNT ?? 500);
+const minimumRegionAreaKm2 = 100_000;
 const randomSeed =
   process.env.BORDER_REGION_SEED ?? "dencity-guessr-borders-2020-v2";
 const fullResolutionComponentKeys = new Set(
@@ -66,6 +67,14 @@ const continentSlug = {
   Europe: "europe",
   Oceania: "oceania"
 };
+const largeAdminCountriesByArea = new Map([
+  ["north-america", new Set(["CAN", "MEX", "USA"])],
+  ["south-america", new Set(["ARG", "BOL", "BRA", "CHL", "COL", "PER", "VEN"])],
+  ["europe", new Set(["ESP", "FIN", "NOR", "POL", "ROU", "SWE", "UKR"])],
+  ["africa", new Set(["DZA", "AGO", "COD", "ETH", "LBY", "MLI", "NER", "NGA", "SDN", "TCD", "ZAF"])],
+  ["asia", new Set(["CHN", "IND", "IDN", "IRN", "KAZ", "MNG", "PAK", "RUS", "SAU", "TUR"])],
+  ["oceania", new Set(["AUS"])]
+]);
 
 if (!fs.existsSync(rasterPath)) {
   throw new Error(`GHSL population raster not found at ${rasterPath}`);
@@ -813,17 +822,19 @@ async function main() {
   const adminTargets = new Map([
     ["north-america", 2],
     ["south-america", 2],
-    ["europe", 2],
+    ["europe", 1],
     ["africa", 2],
     ["asia", 2],
     ["oceania", 5]
   ]);
   const adminCandidateGroups = [...adminTargets].flatMap(([area, target]) =>
     createCandidateConnectedGroups({
-      components: admin1.components,
+      components: admin1.components.filter(({ countryId }) =>
+        largeAdminCountriesByArea.get(area)?.has(countryId)
+      ),
       componentByIndex: admin1.componentByIndex,
       adjacency: admin1.adjacency,
-      count: target,
+      count: Math.max(12, target + 10),
       minimumSize: 2,
       maximumSize: 6,
       random,
@@ -908,35 +919,59 @@ async function main() {
       stats.totalPopulation >= 250_000 &&
       stats.includedCellCount >= 10_000
   );
-  const countryGroupCount = 405;
+  const countryGroupCount = 406;
   const stateGroupCount = 80;
-  const countryGroups = createConnectedGroups({
+  const countryGroupCandidates = createConnectedGroups({
     components: playableCountries,
     componentByIndex: countryComponentByIndex,
     adjacency: countryNeighbors,
-    count: countryGroupCount,
+    count: countryGroupCount + 35,
     minimumSize: 2,
     maximumSize: 7,
     random
   });
-  const stateGroups = createConnectedGroups({
+  const stateGroupCandidates = createConnectedGroups({
     components: stateComponents,
     componentByIndex: stateComponentByIndex,
     adjacency: stateNeighbors,
-    count: stateGroupCount,
+    count: stateGroupCount + 20,
     minimumSize: 2,
     maximumSize: 8,
     random
   });
+  const countryGroups = countryGroupCandidates
+    .filter(
+      (components) =>
+        combineStats(components).includedCellCount >= minimumRegionAreaKm2
+    )
+    .slice(0, countryGroupCount);
+  const stateGroups = stateGroupCandidates
+    .filter(
+      (components) =>
+        combineStats(components).includedCellCount >= minimumRegionAreaKm2
+    )
+    .slice(0, stateGroupCount);
+
+  if (countryGroups.length < countryGroupCount) {
+    throw new Error(
+      `Only ${countryGroups.length}/${countryGroupCount} country groups meet the ${minimumRegionAreaKm2.toLocaleString()} km² minimum.`
+    );
+  }
+  if (stateGroups.length < stateGroupCount) {
+    throw new Error(
+      `Only ${stateGroups.length}/${stateGroupCount} state groups meet the ${minimumRegionAreaKm2.toLocaleString()} km² minimum.`
+    );
+  }
+
   const adminGroups = [...adminTargets].flatMap(([area, target]) => {
     const valid = adminCandidateGroups.filter(
       (candidate) =>
         candidate.area === area &&
-        Boolean(candidate.stats)
+        candidate.stats?.includedCellCount >= minimumRegionAreaKm2
     );
     if (valid.length < target) {
       throw new Error(
-        `Only ${valid.length}/${target} populated Admin-1 groups for ${area}.`
+        `Only ${valid.length}/${target} Admin-1 groups for ${area} meet the ${minimumRegionAreaKm2.toLocaleString()} km² minimum.`
       );
     }
     return valid.slice(0, target);
@@ -1016,6 +1051,11 @@ async function main() {
   if (regions.length !== regionCount) {
     throw new Error(`Generated ${regions.length}, expected ${regionCount}.`);
   }
+  if (regions.some(({ areaKm2 }) => areaKm2 < minimumRegionAreaKm2)) {
+    throw new Error(
+      `Generated a region below the ${minimumRegionAreaKm2.toLocaleString()} km² minimum.`
+    );
+  }
 
   const output = {
     metadata: {
@@ -1025,6 +1065,7 @@ async function main() {
       resolutionMeters: 1000,
       projection: "World Mollweide",
       regionCount,
+      minimumRegionAreaKm2,
       generatorSeed: randomSeed,
       boundarySources: [
         "Natural Earth via world-atlas",
