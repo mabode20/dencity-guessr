@@ -5,6 +5,9 @@ import { fromFile, Pool } from "geotiff";
 import proj4 from "proj4";
 import { geoCentroid } from "d3-geo";
 import { feature, merge, neighbors } from "topojson-client";
+import { topology } from "topojson-server";
+import { presimplify, simplify } from "topojson-simplify";
+import * as shapefile from "shapefile";
 import countriesTopology from "world-atlas/countries-110m.json" with { type: "json" };
 import statesTopology from "us-atlas/states-10m.json" with { type: "json" };
 import countriesMetadata from "world-countries/countries.json" with { type: "json" };
@@ -21,8 +24,20 @@ const rasterPath =
     "GHS_POP_E2020_GLOBE_R2023A_54009_1000_V1_0.tif"
   );
 const outputPath = path.join(rootDirectory, "data", "border-game-data.json");
+const admin1ShapefilePath = path.join(
+  rootDirectory,
+  "data",
+  "raw",
+  "NaturalEarth_Admin1",
+  "ne_10m_admin_1_states_provinces.shp"
+);
 const temporaryOutputPath = `${outputPath}.tmp`;
 const cachePath = path.join(
+  rootDirectory,
+  "data",
+  "border-component-cache-admin1.json"
+);
+const previousCachePath = path.join(
   rootDirectory,
   "data",
   "border-component-cache-dateline-fixed.json"
@@ -44,9 +59,19 @@ const fullResolutionComponentKeys = new Set(
 const mollweideProjection =
   "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs";
 const excludedStateIds = new Set(["02", "15", "60", "66", "69", "72", "78"]);
+const continentSlug = {
+  Africa: "africa",
+  Americas: null,
+  Asia: "asia",
+  Europe: "europe",
+  Oceania: "oceania"
+};
 
 if (!fs.existsSync(rasterPath)) {
   throw new Error(`GHSL population raster not found at ${rasterPath}`);
+}
+if (!fs.existsSync(admin1ShapefilePath)) {
+  throw new Error(`Natural Earth Admin-1 shapefile not found at ${admin1ShapefilePath}`);
 }
 
 const countryMetadataByNumericId = new Map(
@@ -70,6 +95,13 @@ const countryComponents = countryGeometries
       index,
       topologyGeometry,
       geometry: feature(countriesTopology, topologyGeometry).geometry
+      ,
+      area:
+        metadata.region === "Americas"
+          ? metadata.subregion === "South America"
+            ? "south-america"
+            : "north-america"
+          : continentSlug[metadata.region]
     };
   })
   .filter(Boolean);
@@ -89,13 +121,95 @@ const stateComponents = stateGeometries
       name: topologyGeometry.properties?.name ?? `State ${id}`,
       index,
       topologyGeometry,
-      geometry: feature(statesTopology, topologyGeometry).geometry
+      geometry: feature(statesTopology, topologyGeometry).geometry,
+      area: "north-america",
+      countryId: "USA",
+      numericId: "840"
     };
   })
   .filter(Boolean);
 const stateComponentByIndex = new Map(
   stateComponents.map((component) => [component.index, component])
 );
+
+function cleanDbfText(value) {
+  return typeof value === "string" ? value.replaceAll("\u0000", "").trim() : value;
+}
+
+async function loadAdmin1Boundaries() {
+  const source = await shapefile.read(admin1ShapefilePath);
+  const features = source.features
+    .map((adminFeature) => {
+      const properties = Object.fromEntries(
+        Object.entries(adminFeature.properties).map(([key, value]) => [
+          key,
+          cleanDbfText(value)
+        ])
+      );
+      const countryId = properties.adm0_a3;
+      const metadata = countriesMetadata.find(({ cca3 }) => cca3 === countryId);
+      if (
+        !metadata ||
+        countryId === "ATA" ||
+        !properties.adm1_code ||
+        !adminFeature.geometry
+      ) {
+        return null;
+      }
+      const area =
+        metadata.region === "Americas"
+          ? metadata.subregion === "South America"
+            ? "south-america"
+            : "north-america"
+          : continentSlug[metadata.region];
+      if (!area) return null;
+
+      return {
+        type: "Feature",
+        properties: {
+          id: properties.adm1_code,
+          name: properties.name_en || properties.name,
+          countryId,
+          numericId: metadata.ccn3,
+          area
+        },
+        geometry: adminFeature.geometry
+      };
+    })
+    .filter(Boolean);
+  const rawTopology = topology(
+    {
+      admin1: {
+        type: "FeatureCollection",
+        features
+      }
+    },
+    1e6
+  );
+  const admin1Topology = simplify(presimplify(rawTopology), 0.00005);
+  const geometries = admin1Topology.objects.admin1.geometries;
+  const adjacency = neighbors(geometries);
+  const components = geometries.map((topologyGeometry, index) => ({
+    key: `admin1:${topologyGeometry.properties.id}`,
+    id: topologyGeometry.properties.id,
+    name: topologyGeometry.properties.name,
+    countryId: topologyGeometry.properties.countryId,
+    numericId: topologyGeometry.properties.numericId,
+    area: topologyGeometry.properties.area,
+    index,
+    topologyGeometry,
+    geometry: feature(admin1Topology, topologyGeometry).geometry
+  }));
+
+  return {
+    topology: admin1Topology,
+    components,
+    adjacency,
+    componentByIndex: new Map(
+      components.map((component) => [component.index, component])
+    )
+  };
+}
 
 function createSeededRandom(seed) {
   let hash = 1779033703 ^ seed.length;
@@ -456,6 +570,48 @@ async function populateComponentStats(
   }
 }
 
+async function populateGroupStats(
+  groups,
+  image,
+  pool,
+  rasterBounds,
+  pixelSize,
+  width,
+  height,
+  cache
+) {
+  for (const [index, group] of groups.entries()) {
+    const key = `admin-group:${group.components.map(({ id }) => id).join("|")}`;
+    const geometry = merge(
+      group.topology,
+      group.components.map(({ topologyGeometry }) => topologyGeometry)
+    );
+    let stats = cache[key];
+    if (!stats) {
+      stats = await calculatePopulationStats(
+        image,
+        pool,
+        geometry,
+        rasterBounds,
+        pixelSize,
+        width,
+        height
+      );
+      if (stats) {
+        cache[key] = stats;
+        saveCache(cache);
+      }
+    }
+    group.geometry = geometry;
+    group.stats = stats;
+    console.log(
+      `[admin groups ${index + 1}/${groups.length}] ${group.area}${
+        stats ? "" : " (no population)"
+      }`
+    );
+  }
+}
+
 function validNeighborIndices(index, adjacency, componentByIndex) {
   return adjacency[index].filter((neighborIndex) => {
     const component = componentByIndex.get(neighborIndex);
@@ -515,6 +671,62 @@ function createConnectedGroups({
   return groups;
 }
 
+function createCandidateConnectedGroups({
+  components,
+  componentByIndex,
+  adjacency,
+  count,
+  minimumSize,
+  maximumSize,
+  random,
+  allowedArea
+}) {
+  const eligible = components.filter(
+    (component) => !allowedArea || component.area === allowedArea
+  );
+  const eligibleIndices = new Set(eligible.map(({ index }) => index));
+  const groups = [];
+  const seen = new Set();
+  let attempts = 0;
+
+  while (groups.length < count && attempts < count * 1000) {
+    attempts += 1;
+    const start = eligible[Math.floor(random() * eligible.length)];
+    const targetSize =
+      minimumSize + Math.floor(random() * (maximumSize - minimumSize + 1));
+    const selectedIndices = new Set([start.index]);
+
+    while (selectedIndices.size < targetSize) {
+      const options = [
+        ...new Set(
+          [...selectedIndices].flatMap((index) => adjacency[index] ?? [])
+        )
+      ].filter(
+        (index) =>
+          eligibleIndices.has(index) && !selectedIndices.has(index)
+      );
+      if (options.length === 0) break;
+      selectedIndices.add(options[Math.floor(random() * options.length)]);
+    }
+
+    if (selectedIndices.size < minimumSize) continue;
+    const selected = [...selectedIndices]
+      .map((index) => componentByIndex.get(index))
+      .sort((first, second) => first.id.localeCompare(second.id));
+    const key = selected.map(({ id }) => id).join("-");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    groups.push(selected);
+  }
+
+  if (groups.length < count) {
+    console.warn(
+      `Generated ${groups.length}/${count} candidate groups for ${allowedArea ?? "all areas"}.`
+    );
+  }
+  return groups;
+}
+
 function combineStats(components) {
   return components.reduce(
     (combined, component) => ({
@@ -541,9 +753,11 @@ function createRegion({
   boundaryType,
   components,
   geometry,
-  memberBoundaryIds
+  memberBoundaryIds,
+  areas,
+  statsOverride
 }) {
-  const stats = combineStats(components);
+  const stats = statsOverride ?? combineStats(components);
   const [longitude, latitude] = proj4(
     mollweideProjection,
     "EPSG:4326",
@@ -571,6 +785,7 @@ function createRegion({
     boundaryType,
     memberCount: components.length,
     memberBoundaryIds,
+    areas: ["whole-world", ...areas],
     center: populationCenter,
     geographicCenter,
     populationCenterOffsetKm: Number(populationCenterOffsetKm.toFixed(2)),
@@ -594,6 +809,27 @@ function createRegion({
 async function main() {
   const startedAt = Date.now();
   const random = createSeededRandom(randomSeed);
+  const admin1 = await loadAdmin1Boundaries();
+  const adminTargets = new Map([
+    ["north-america", 2],
+    ["south-america", 2],
+    ["europe", 2],
+    ["africa", 2],
+    ["asia", 2],
+    ["oceania", 5]
+  ]);
+  const adminCandidateGroups = [...adminTargets].flatMap(([area, target]) =>
+    createCandidateConnectedGroups({
+      components: admin1.components,
+      componentByIndex: admin1.componentByIndex,
+      adjacency: admin1.adjacency,
+      count: target,
+      minimumSize: 2,
+      maximumSize: 6,
+      random,
+      allowedArea: area
+    }).map((components) => ({ area, components, topology: admin1.topology }))
+  );
   const tiff = await fromFile(rasterPath);
   const image = await tiff.getImage();
   const pool = new Pool(4);
@@ -603,11 +839,15 @@ async function main() {
   const width = image.getWidth();
   const height = image.getHeight();
   const hasCurrentCache = fs.existsSync(cachePath);
-  const cache = hasCurrentCache
-    ? JSON.parse(fs.readFileSync(cachePath, "utf8"))
-    : fs.existsSync(legacyCachePath)
+  const cache = {
+    ...(fs.existsSync(legacyCachePath)
       ? JSON.parse(fs.readFileSync(legacyCachePath, "utf8"))
-      : {};
+      : {}),
+    ...(fs.existsSync(previousCachePath)
+      ? JSON.parse(fs.readFileSync(previousCachePath, "utf8"))
+      : {}),
+    ...(hasCurrentCache ? JSON.parse(fs.readFileSync(cachePath, "utf8")) : {})
+  };
   if (!hasCurrentCache) {
     [...countryComponents, ...stateComponents]
       .filter(({ geometry }) => hasDatelineCrossing(geometry))
@@ -647,6 +887,16 @@ async function main() {
       height,
       cache
     );
+    await populateGroupStats(
+      adminCandidateGroups,
+      image,
+      pool,
+      rasterBounds,
+      pixelSize,
+      width,
+      height,
+      cache
+    );
   } finally {
     await pool.destroy();
     await tiff.close();
@@ -658,16 +908,8 @@ async function main() {
       stats.totalPopulation >= 250_000 &&
       stats.includedCellCount >= 10_000
   );
-  const singleCountryCount = Math.min(160, playableCountries.length);
-  const countryGroupCount = Math.min(
-    260,
-    Math.max(0, regionCount - singleCountryCount - 80)
-  );
-  const stateGroupCount =
-    regionCount - singleCountryCount - countryGroupCount;
-  const singleCountries = playableCountries
-    .sort((first, second) => first.id.localeCompare(second.id))
-    .slice(0, singleCountryCount);
+  const countryGroupCount = 405;
+  const stateGroupCount = 80;
   const countryGroups = createConnectedGroups({
     components: playableCountries,
     componentByIndex: countryComponentByIndex,
@@ -686,18 +928,20 @@ async function main() {
     maximumSize: 8,
     random
   });
+  const adminGroups = [...adminTargets].flatMap(([area, target]) => {
+    const valid = adminCandidateGroups.filter(
+      (candidate) =>
+        candidate.area === area &&
+        Boolean(candidate.stats)
+    );
+    if (valid.length < target) {
+      throw new Error(
+        `Only ${valid.length}/${target} populated Admin-1 groups for ${area}.`
+      );
+    }
+    return valid.slice(0, target);
+  });
   const regions = [
-    ...singleCountries.map((component) =>
-      createRegion({
-        id: `country-${component.id.toLowerCase()}`,
-        code: component.id,
-        name: component.name,
-        boundaryType: "country",
-        components: [component],
-        geometry: component.geometry,
-        memberBoundaryIds: [component.numericId]
-      })
-    ),
     ...countryGroups.map((components, index) =>
       createRegion({
         id: `countries-${String(index + 1).padStart(3, "0")}`,
@@ -709,7 +953,11 @@ async function main() {
           countriesTopology,
           components.map(({ topologyGeometry }) => topologyGeometry)
         ),
-        memberBoundaryIds: components.map(({ numericId }) => numericId)
+        memberBoundaryIds: components.map(({ numericId }) => numericId),
+        areas:
+          new Set(components.map(({ area }) => area)).size === 1
+            ? [components[0].area]
+            : []
       })
     ),
     ...stateGroups.map((components, index) =>
@@ -723,7 +971,28 @@ async function main() {
           statesTopology,
           components.map(({ topologyGeometry }) => topologyGeometry)
         ),
-        memberBoundaryIds: []
+        memberBoundaryIds: ["840"],
+        areas: ["usa", "north-america"]
+      })
+    ),
+    ...adminGroups.map(({ area, components, geometry, stats }, index) =>
+      createRegion({
+        id: `admin1-${String(index + 1).padStart(3, "0")}`,
+        code: components.map(({ id }) => id).join("-"),
+        name: `Subdivision group ${String(index + 1).padStart(3, "0")}`,
+        boundaryType: "subnational",
+        components,
+        geometry,
+        memberBoundaryIds: [
+          ...new Set(components.map(({ numericId }) => numericId))
+        ],
+        areas: [
+          area,
+          ...(components.every(({ countryId }) => countryId === "USA")
+            ? ["usa"]
+            : [])
+        ],
+        statsOverride: stats
       })
     )
   ];
@@ -759,6 +1028,7 @@ async function main() {
       generatorSeed: randomSeed,
       boundarySources: [
         "Natural Earth via world-atlas",
+        "Natural Earth Admin-1 states and provinces",
         "U.S. Census Bureau via us-atlas"
       ]
     },

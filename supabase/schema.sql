@@ -1,0 +1,16 @@
+create table if not exists public.daily_completions (
+  id bigint generated always as identity primary key,
+  challenge_date date not null,
+  device_hash text not null,
+  ip_hash text not null,
+  results jsonb not null,
+  total_score integer not null check (total_score between 0 and 5000),
+  completed_at timestamptz not null default now(),
+  unique (challenge_date, device_hash),
+  unique (challenge_date, ip_hash)
+);
+
+alter table public.daily_completions enable row level security;
+
+-- No public policies are intentional. Only the server-side service-role key
+-- can read or write daily completion records.

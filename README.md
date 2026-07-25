@@ -14,43 +14,69 @@ npm run dev
 
 Then open `http://localhost:3000`.
 
+## Daily challenge setup
+
+The Daily Challenge uses Supabase so a completion survives cleared browser
+storage and can be reopened later. The server stores a daily salted hash of the
+browser's anonymous device ID, a separate daily salted hash of the connecting
+IP address, and the five compact results. Raw IP addresses are never stored.
+
+1. Create a Supabase project.
+2. Open its SQL Editor and run `supabase/schema.sql`.
+3. Copy `.env.example` to `.env.local`.
+4. Add the project URL and a server-only `sb_secret_...` key from Supabase.
+5. Generate `DAILY_HASH_SECRET` with:
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+
+6. Restart `npm run dev`.
+
+Never expose `SUPABASE_SECRET_KEY` in a variable whose name starts with
+`NEXT_PUBLIC_`. The legacy `SUPABASE_SERVICE_ROLE_KEY` is also accepted by the
+server routes. When deploying to Netlify, add the same three variables in the
+site's environment-variable settings. The challenge date is calculated in
+`America/New_York`, so it resets at midnight Eastern Time.
+
 ## Data methodology
 
-The game has two region modes. Borders mode is the default and contains 500
-regions: 160 individual countries, 260 connected country groups, and 80
-connected groups of U.S. states. Every Borders round is sampled randomly from
-the full catalogue. Shared TopoJSON arcs are merged so combined regions retain
-only their exterior perimeter, and enclosed areas are included rather than
-exported as confusing holes. Players may guess anywhere on the globe because a
-population-weighted center can fall over water or outside an island region.
-Random Shapes mode preserves 200 deterministic irregular regions distributed
-around the globe, ranging from 100,000 to 10,000,000 km2.
+The game contains 500 border regions: 405 connected country groups, 80
+connected groups of U.S. states, and 15 connected worldwide state/province
+groups. There are no single-country or single-state rounds. The catalogue
+supports Whole World, USA, North America, South America, Europe, Africa, Asia,
+and Oceania filters; Antarctica is omitted. Shared TopoJSON arcs are merged so
+combined regions retain only their exterior perimeter, and enclosed areas are
+included rather than exported as confusing holes. Players may guess anywhere
+on the globe because a population-weighted center can fall over water or
+outside an island region.
 
 Every target is calculated from the 2020 GHS-POP R2023A 1 km population raster.
 Border regions use adaptive sampling of that raster for practical generation
-times; Random Shapes regions use every included 1 km cell.
+times.
 
 Each Borders region also stores an unweighted spherical geographic centroid.
 The population-center offset is stored in kilometers and normalized by the
 region's equivalent radius. The catalogue is divided into near, middle, and far
 thirds by that normalized offset. Five-round sessions are sampled randomly,
 with rejection sampling used to require at least three far-offset regions and
-one near-offset region. The remaining slot and all boundary types remain
-random.
+one near-offset region. For a small geographic pool, the same mix is calculated
+relative to that pool. The remaining slot and all boundary types remain random.
 
 The raw GeoTIFF is intentionally ignored by Git. Download
 `GHS_POP_E2020_GLOBE_R2023A_54009_1000_V1_0.tif` into
 `data/raw/GHS_POP_E2020_1KM/`, then rebuild the generated catalogue with:
 
 ```bash
-npm run generate:data
 npm run generate:borders
 ```
 
-The game map uses Globe.GL's interactive 3D globe. Hard mode combines
-Natural Earth country outlines with an unlabeled 2020 EOxCloudless Sentinel-2
-satellite mosaic. Easy mode keeps that imagery and adds a zoom-responsive
-set of native 3D city labels. Region outlines, guess markers, population-center
-markers, and result paths are all rendered in the globe's 3D scene. Visual
-direction and interaction patterns are based on
+Worldwide state/province generation also requires Natural Earth's 10m Admin-1
+shapefile extracted to `data/raw/NaturalEarth_Admin1/`.
+
+The game map uses Globe.GL's interactive 3D globe, combining Natural Earth
+country outlines with an unlabeled 2020 EOxCloudless Sentinel-2 satellite
+mosaic. Region outlines, guess markers, population-center markers, and result
+paths are all rendered in the globe's 3D scene. Visual direction and
+interaction patterns are based on
 [Route Runner](https://github.com/mabode20/route-runner).

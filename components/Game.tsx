@@ -1,8 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import GameMap, { type MapMode } from "@/components/GameMap";
-import gameData from "@/data/game-data.json";
+import { useEffect, useMemo, useState } from "react";
+import GameMap from "@/components/GameMap";
 import borderGameData from "@/data/border-game-data.json";
 import {
   formatDistance,
@@ -10,6 +9,7 @@ import {
   ROUND_COUNT,
   scoreGuess,
   scoreTone,
+  seededShuffle,
   shuffle,
   type Guess,
   type Region,
@@ -17,19 +17,64 @@ import {
 } from "@/lib/game";
 
 type Screen = "landing" | "playing" | "summary";
-type RegionMode = "borders" | "random";
+type Area =
+  | "whole-world"
+  | "usa"
+  | "north-america"
+  | "south-america"
+  | "europe"
+  | "africa"
+  | "asia"
+  | "oceania";
+type SessionType = "standard" | "daily";
+type StoredDailyResult = {
+  regionId: string;
+  guess: Guess;
+};
 
-const randomShapeRegions = gameData.regions as Region[];
+const areaOptions: { value: Area; label: string }[] = [
+  { value: "whole-world", label: "Whole World" },
+  { value: "usa", label: "USA" },
+  { value: "north-america", label: "North America" },
+  { value: "south-america", label: "South America" },
+  { value: "europe", label: "Europe" },
+  { value: "africa", label: "Africa" },
+  { value: "asia", label: "Asia" },
+  { value: "oceania", label: "Oceania" }
+];
+
 const borderRegions = borderGameData.regions as Region[];
 
-function createCenterMixRounds(regions: Region[]): Region[] {
+function createCenterMixRounds(regions: Region[], seed?: string): Region[] {
+  const randomize = (items: Region[], suffix: string) =>
+    seed ? seededShuffle(items, `${seed}:${suffix}`) : shuffle(items);
   const hasOffsetBands = regions.some(({ centerOffsetBand }) =>
     Boolean(centerOffsetBand)
   );
-  if (!hasOffsetBands) return shuffle(regions).slice(0, ROUND_COUNT);
+  let farRegions = regions.filter(
+    ({ centerOffsetBand }) => centerOffsetBand === "far"
+  );
+  let nearRegions = regions.filter(
+    ({ centerOffsetBand }) => centerOffsetBand === "near"
+  );
+  if (regions.length < ROUND_COUNT) {
+    return randomize(regions, "unbanded").slice(0, ROUND_COUNT);
+  }
+  if (!hasOffsetBands || farRegions.length < 3 || nearRegions.length < 1) {
+    const ranked = [...regions].sort(
+      (first, second) =>
+        (first.populationCenterOffsetRatio ?? 0) -
+        (second.populationCenterOffsetRatio ?? 0)
+    );
+    nearRegions = ranked.slice(0, 1);
+    farRegions = ranked.slice(-3);
+  }
 
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const candidateRounds = shuffle(regions).slice(0, ROUND_COUNT);
+    const candidateRounds = randomize(regions, `attempt-${attempt}`).slice(
+      0,
+      ROUND_COUNT
+    );
     const farRegionCount = candidateRounds.filter(
       ({ centerOffsetBand }) => centerOffsetBand === "far"
     ).length;
@@ -43,19 +88,72 @@ function createCenterMixRounds(regions: Region[]): Region[] {
   }
 
   const guaranteedRegions = [
-    ...shuffle(
-      regions.filter(({ centerOffsetBand }) => centerOffsetBand === "far")
+    ...randomize(
+      farRegions,
+      "far"
     ).slice(0, 3),
-    ...shuffle(
-      regions.filter(({ centerOffsetBand }) => centerOffsetBand === "near")
+    ...randomize(
+      nearRegions,
+      "near"
     ).slice(0, 1)
   ];
   const guaranteedIds = new Set(guaranteedRegions.map(({ id }) => id));
-  const finalRegion = shuffle(
-    regions.filter(({ id }) => !guaranteedIds.has(id))
+  const finalRegion = randomize(
+    regions.filter(({ id }) => !guaranteedIds.has(id)),
+    "final"
   )[0];
 
-  return shuffle([...guaranteedRegions, finalRegion]);
+  return randomize([...guaranteedRegions, finalRegion], "order");
+}
+
+function easternDateKey(date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date);
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  return `${value("year")}-${value("month")}-${value("day")}`;
+}
+
+function displayDate(dateKey: string): string {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    timeZone: "America/New_York"
+  }).format(new Date(Date.UTC(year, month - 1, day, 12)));
+}
+
+function dailyStorageKey(dateKey: string): string {
+  return `dencity-guessr:daily:${dateKey}`;
+}
+
+function getDeviceId(): string {
+  const key = "dencity-guessr:device-id";
+  const existing = localStorage.getItem(key);
+  if (existing) return existing;
+  const id = crypto.randomUUID();
+  localStorage.setItem(key, id);
+  return id;
+}
+
+function shareEmoji(score: number): string {
+  if (score >= 950) return "🎯";
+  if (score >= 800) return "🔥";
+  if (score >= 600) return "😁";
+  if (score >= 350) return "😐";
+  return "😞";
+}
+
+function hydrateDailyResults(stored: StoredDailyResult[]): RoundResult[] {
+  const regionsById = new Map(borderRegions.map((region) => [region.id, region]));
+  return stored.flatMap(({ regionId, guess }) => {
+    const savedRegion = regionsById.get(regionId);
+    return savedRegion ? [{ region: savedRegion, guess }] : [];
+  });
 }
 
 export default function Game() {
@@ -67,8 +165,13 @@ export default function Game() {
   const [results, setResults] = useState<RoundResult[]>([]);
   const [showHowTo, setShowHowTo] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
-  const [mapMode, setMapMode] = useState<MapMode>("hard");
-  const [regionMode, setRegionMode] = useState<RegionMode>("borders");
+  const [area, setArea] = useState<Area>("whole-world");
+  const [showAreaMenu, setShowAreaMenu] = useState(false);
+  const [sessionType, setSessionType] = useState<SessionType>("standard");
+  const [dailyComplete, setDailyComplete] = useState(false);
+  const [dailyLoading, setDailyLoading] = useState(false);
+  const [shareStatus, setShareStatus] = useState("");
+  const dailyDate = easternDateKey();
 
   const region = rounds[roundIndex];
   const totalScore = useMemo(
@@ -76,12 +179,45 @@ export default function Game() {
     [results]
   );
 
-  function startGame() {
-    setRounds(
-      regionMode === "borders"
-        ? createCenterMixRounds(borderRegions)
-        : shuffle(randomShapeRegions).slice(0, ROUND_COUNT)
+  useEffect(() => {
+    const localComplete = Boolean(
+      localStorage.getItem(dailyStorageKey(dailyDate))
     );
+    setDailyComplete(localComplete);
+
+    fetch("/api/daily/status", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deviceId: getDeviceId() })
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((status) => {
+        if (status?.completed) setDailyComplete(true);
+      })
+      .catch(() => undefined);
+  }, [dailyDate]);
+
+  function regionsForArea(regions: Region[], selectedArea: Area): Region[] {
+    if (selectedArea === "whole-world") return regions;
+    return regions.filter((candidate) =>
+      candidate.areas?.includes(selectedArea)
+    );
+  }
+
+  function beginSession(
+    nextSessionType: SessionType,
+    selectedArea = area
+  ) {
+    const eligibleRegions = regionsForArea(borderRegions, selectedArea);
+    const nextRounds = createCenterMixRounds(
+      eligibleRegions,
+      nextSessionType === "daily" ? `daily:${dailyDate}` : undefined
+    );
+
+    if (nextRounds.length < ROUND_COUNT) return;
+    setArea(selectedArea);
+    setSessionType(nextSessionType);
+    setRounds(nextRounds);
     setRoundIndex(0);
     setSelectedPoint(null);
     setCurrentResult(null);
@@ -89,7 +225,56 @@ export default function Game() {
     setScreen("playing");
     setShowHowTo(false);
     setShowAbout(false);
-    setMapMode("hard");
+    setShowAreaMenu(false);
+    setShareStatus("");
+  }
+
+  function startGame() {
+    beginSession("standard");
+  }
+
+  function startAreaGame(selectedArea: Area) {
+    beginSession("standard", selectedArea);
+  }
+
+  function openSavedDaily(savedResults: RoundResult[]) {
+    setResults(savedResults);
+    setRounds(savedResults.map(({ region: savedRegion }) => savedRegion));
+    setSessionType("daily");
+    setScreen("summary");
+    setShareStatus("");
+  }
+
+  async function openDailyChallenge() {
+    if (dailyLoading) return;
+    setDailyLoading(true);
+
+    try {
+      const response = await fetch("/api/daily/status", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ deviceId: getDeviceId() })
+      });
+      if (response.ok) {
+        const status = await response.json();
+        if (status.completed && status.results) {
+          openSavedDaily(hydrateDailyResults(status.results));
+          return;
+        }
+      }
+    } catch {
+      // Local development still supports the saved result if Supabase is offline.
+    } finally {
+      setDailyLoading(false);
+    }
+
+    const localRecord = localStorage.getItem(dailyStorageKey(dailyDate));
+    if (localRecord) {
+      openSavedDaily(JSON.parse(localRecord).results);
+      return;
+    }
+
+    beginSession("daily", "whole-world");
   }
 
   function submitGuess() {
@@ -100,8 +285,35 @@ export default function Game() {
     setResults((current) => [...current, { region, guess }]);
   }
 
-  function continueGame() {
+  async function continueGame() {
     if (roundIndex === ROUND_COUNT - 1) {
+      if (sessionType === "daily") {
+        const record = { date: dailyDate, results };
+        localStorage.setItem(dailyStorageKey(dailyDate), JSON.stringify(record));
+        setDailyComplete(true);
+        try {
+          const response = await fetch("/api/daily/complete", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              deviceId: getDeviceId(),
+              results: results.map(({ region: playedRegion, guess }) => ({
+                regionId: playedRegion.id,
+                guess
+              })),
+              totalScore
+            })
+          });
+          if (response.status === 409) {
+            const existing = await response.json();
+            if (existing.results) {
+              openSavedDaily(hydrateDailyResults(existing.results));
+            }
+          }
+        } catch {
+          // The local record will be synchronized after Supabase is configured.
+        }
+      }
       setScreen("summary");
       return;
     }
@@ -115,6 +327,26 @@ export default function Game() {
     setScreen("landing");
     setShowHowTo(false);
     setShowAbout(false);
+    setShowAreaMenu(false);
+  }
+
+  async function shareScore() {
+    const title =
+      sessionType === "daily"
+        ? `${window.location.host} Daily Challenge ${displayDate(dailyDate)}`
+        : `${window.location.host} ${displayDate(dailyDate)}`;
+    const roundLine = results
+      .map(({ guess }) => `${guess.score}${shareEmoji(guess.score)}`)
+      .join(" ");
+    const shareText = `${title}\n${roundLine}\nFinal score: ${totalScore.toLocaleString()} / 5,000`;
+
+    try {
+      await navigator.clipboard.writeText(shareText);
+      setShareStatus("Score copied!");
+    } catch {
+      window.prompt("Copy your score:", shareText);
+      setShareStatus("Score ready to copy");
+    }
   }
 
   return (
@@ -132,32 +364,56 @@ export default function Game() {
             <span>Den<span className="city-accent">city</span></span>
             <span>Guessr</span>
           </h1>
-          <div className="region-mode-selector" aria-label="Region style">
+          <div className="hero-actions landing-actions">
             <button
-              type="button"
-              className={regionMode === "borders" ? "active" : ""}
-              aria-pressed={regionMode === "borders"}
-              onClick={() => setRegionMode("borders")}
+              className="primary-button hero-button"
+              onClick={openDailyChallenge}
+              disabled={dailyLoading}
             >
-              Borders
-              <small>Countries &amp; states</small>
-            </button>
-            <button
-              type="button"
-              className={regionMode === "random" ? "active" : ""}
-              aria-pressed={regionMode === "random"}
-              onClick={() => setRegionMode("random")}
-            >
-              Random shapes
-              <small>Original mode</small>
-            </button>
-          </div>
-          <div className="hero-actions">
-            <button className="primary-button hero-button" onClick={startGame}>
-              Play game
+              {dailyLoading
+                ? "Checking…"
+                : dailyComplete
+                  ? "View daily result"
+                  : "Play daily challenge"}
               <span aria-hidden="true">→</span>
             </button>
-            <button className="secondary-button" onClick={() => setShowHowTo(true)}>
+            <div className="world-region-menu">
+              <button
+                type="button"
+                className="secondary-button"
+                aria-expanded={showAreaMenu}
+                aria-controls="world-region-options"
+                onClick={() => setShowAreaMenu((current) => !current)}
+              >
+                Play world region
+                <span aria-hidden="true">⌄</span>
+              </button>
+              {showAreaMenu && (
+                <div
+                  id="world-region-options"
+                  className="world-region-options"
+                  role="menu"
+                >
+                  {areaOptions.map((option) => (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      key={option.value}
+                      onClick={() => startAreaGame(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button
+              className="secondary-button"
+              onClick={() => {
+                setShowAreaMenu(false);
+                setShowHowTo(true);
+              }}
+            >
               How to play
             </button>
           </div>
@@ -244,13 +500,11 @@ export default function Game() {
 
             <section className="map-card glass-panel" aria-label={`Map of ${region.name}`}>
               <GameMap
-                key={`${mapMode}-${region.id}`}
+                key={region.id}
                 region={region}
                 selectedPoint={selectedPoint}
                 result={currentResult}
-                mapMode={mapMode}
                 onSelect={setSelectedPoint}
-                onMapModeChange={setMapMode}
               />
             </section>
           </div>
@@ -261,6 +515,11 @@ export default function Game() {
         <section className="summary-screen">
           <div className="summary-card glass-panel">
             <p className="eyebrow">Game complete</p>
+            {sessionType === "daily" && (
+              <p className="daily-summary-label">
+                Daily challenge · {displayDate(dailyDate)}
+              </p>
+            )}
             <h2>{totalScore.toLocaleString()}</h2>
             <p className="score-out-of">out of 5,000 points</p>
             <div className="score-bar">
@@ -284,7 +543,13 @@ export default function Game() {
                 Play again <span aria-hidden="true">↻</span>
               </button>
               <button className="secondary-button" onClick={goHome}>Home</button>
+              <button className="secondary-button" onClick={shareScore}>
+                Share score
+              </button>
             </div>
+            {shareStatus && (
+              <p className="share-status" role="status">{shareStatus}</p>
+            )}
           </div>
         </section>
       )}
@@ -311,16 +576,20 @@ export default function Game() {
               points, and closer guesses earn more points.
             </p>
             <p>
-              Borders mode is the default. A highlighted region may be one
-              country, a group of neighboring countries, or a group of
-              territories within a country, such as several U.S. states. Random
-              Shapes keeps the original generated-region game.
+              Every highlighted region combines at least two neighboring states,
+              provinces, or countries, and shared internal lines are removed.
+              World Region games can cover the whole world, the USA, or one
+              continent. Antarctica is omitted.
             </p>
             <p>
-              Hard mode is the default: it shows satellite imagery and country
-              outlines, but no city names. Easy mode keeps the satellite imagery
-              and adds city and place labels that update as you zoom. Drag the
-              globe to spin it, and switch modes at any time using the map control.
+              The globe shows satellite imagery and country outlines without
+              city names. Drag the globe to spin it.
+            </p>
+            <p>
+              The Daily Challenge gives everyone the same five Whole World
+              rounds. It resets at midnight Eastern Time and can be played once
+              per day. After finishing, reopen it from the home screen to view
+              and share your result.
             </p>
           </div>
           <button className="primary-button full-button" onClick={() => setShowHowTo(false)}>
@@ -347,8 +616,9 @@ export default function Game() {
             <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">
               Natural Earth
             </a>{" "}
-            and U.S. state boundaries come from the U.S. Census Bureau through
-            the us-atlas dataset.{" "}
+            worldwide state and province boundaries also come from Natural
+            Earth. U.S. state boundaries come from the U.S. Census Bureau
+            through the us-atlas dataset.{" "}
             Satellite imagery comes from{" "}
             <a href="https://cloudless.eox.at/" target="_blank" rel="noreferrer">
               EOxCloudless

@@ -6,7 +6,6 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "generate:data": "node scripts/generate-game-data.mjs",
     "generate:borders": "node scripts/generate-border-game-data.mjs",
     "typecheck": "tsc --noEmit"
   },
@@ -19,15 +18,16 @@
     "us-atlas": "^3.0.1"
   },
   "devDependencies": {
-    "@turf/boolean-point-in-polygon": "^7.2.0",
-    "@turf/helpers": "^7.2.0",
     "@types/node": "^22.15.30",
     "@types/react": "^19.1.6",
     "@types/react-dom": "^19.1.6",
     "@types/topojson-client": "^3.1.5",
     "geotiff": "^3.0.5",
     "proj4": "^2.20.9",
+    "shapefile": "^0.6.6",
     "topojson-client": "^3.1.0",
+    "topojson-server": "^3.0.1",
+    "topojson-simplify": "^3.0.3",
     "typescript": "^5.8.3",
     "world-atlas": "^2.0.2",
     "world-countries": "^5.1.0"
