@@ -572,7 +572,9 @@ export default function Game() {
               highlighted region is located. You may select land or water because
               a region&apos;s population-weighted center can fall outside its
               borders. There are five rounds. Each round is worth up to 1,000
-              points, and closer guesses earn more points.
+              points, and closer guesses earn more points. After you lock in a
+              guess, the region reveals its population-density heatmap and
+              labels up to five of its largest cities.
             </p>
             <p>
               The Daily Challenge gives everyone the same five Whole World
@@ -607,7 +609,11 @@ export default function Game() {
             </a>{" "}
             worldwide state and province boundaries also come from Natural
             Earth. U.S. state boundaries come from the U.S. Census Bureau
-            through the us-atlas dataset.{" "}
+            through the us-atlas dataset. City labels come from{" "}
+            <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">
+              GeoNames
+            </a>
+            .{" "}
             Satellite imagery comes from{" "}
             <a href="https://cloudless.eox.at/" target="_blank" rel="noreferrer">
               EOxCloudless

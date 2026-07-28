@@ -75,9 +75,27 @@ npm run generate:borders
 Worldwide state/province generation also requires Natural Earth's 10m Admin-1
 shapefile extracted to `data/raw/NaturalEarth_Admin1/`.
 
+Population reveal overlays are generated once as shared lossless raster tiles,
+not separately for every playable region. Each colored source pixel retains the
+population density of its underlying 1 km GHS-POP cell. At reveal time, the
+browser loads only intersecting populated tiles and masks them to the selected
+region before draping them over the globe.
+
+City labels use the GeoNames `cities500` extract under CC BY 4.0. Put
+`cities500.txt` in `data/raw/GeoNames/`, then generate the shared population
+tiles and the one-to-five largest-city labels with:
+
+```bash
+npm run generate:population-tiles
+```
+
+The generated web assets are stored under `public/population-tiles/`; the raw
+GHSL and GeoNames inputs remain ignored by Git.
+
 The game map uses Globe.GL's interactive 3D globe, combining Natural Earth
 country outlines with an unlabeled 2020 EOxCloudless Sentinel-2 satellite
 mosaic. Region outlines, guess markers, population-center markers, and result
-paths are all rendered in the globe's 3D scene. Visual direction and
+paths are all rendered in the globe's 3D scene. On reveal, the population
+raster and city labels are added to that same scene. Visual direction and
 interaction patterns are based on
 [Route Runner](https://github.com/mabode20/route-runner).

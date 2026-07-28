@@ -3,9 +3,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { FeatureCollection, Geometry } from "geojson";
 import type { GlobeInstance } from "globe.gl";
+import type { Object3D } from "three";
 import { feature as topojsonFeature } from "topojson-client";
 import countriesTopology from "world-atlas/countries-110m.json";
 import type { Guess, Region } from "@/lib/game";
+import {
+  createPopulationLabelObjects,
+  disposePopulationOverlay,
+  loadPopulationOverlay,
+  resizePopulationLabelObjects,
+  type PopulationCityLeader,
+  type PopulationCityLabel
+} from "@/lib/population-overlay";
 
 type GameMapProps = {
   region: Region;
@@ -23,7 +32,7 @@ type NativePoint = {
 };
 
 type NativePath = {
-  kind: "region" | "result";
+  kind: "region" | "result" | "city-label";
   points: [number, number, number][];
 };
 
@@ -179,6 +188,39 @@ function createPaths(region: Region, result: Guess | null): NativePath[] {
   return paths;
 }
 
+function createCityLeaderPaths(
+  leaders: PopulationCityLeader[]
+): NativePath[] {
+  return leaders.map(({ start, end }) => ({
+    kind: "city-label",
+    points: [
+      [start[0], start[1], 0.013],
+      [end[0], end[1], 0.013]
+    ]
+  }));
+}
+
+function createPopulationCenterLabels(
+  region: Region
+): PopulationCityLabel[] {
+  const labelLatitude =
+    region.center[0] > 88.8
+      ? region.center[0] - 0.55
+      : region.center[0] + 0.55;
+  const baseLabel = {
+    id: `${region.id}-population-center`,
+    name: "Population center",
+    kind: "population-center" as const,
+    lat: labelLatitude,
+    lng: region.center[1],
+    actualLat: region.center[0],
+    actualLng: region.center[1],
+    population: 0
+  };
+
+  return [baseLabel];
+}
+
 export default function GameMap({
   region,
   selectedPoint,
@@ -190,6 +232,8 @@ export default function GameMap({
   const regionRef = useRef(region);
   const resultRef = useRef(result);
   const onSelectRef = useRef(onSelect);
+  const populationOverlayRef = useRef<Object3D[]>([]);
+  const cityLeaderPathsRef = useRef<NativePath[]>([]);
   const [globeReady, setGlobeReady] = useState(false);
   const [activePointLabel, setActivePointLabel] = useState<string | null>(null);
 
@@ -234,6 +278,9 @@ export default function GameMap({
         .polygonStrokeColor("rgba(255,249,236,0.55)")
         .polygonAltitude(0.003)
         .polygonsTransitionDuration(0)
+        .customLayerData([])
+        .customThreeObject((object) => object as Object3D)
+        .customThreeObjectUpdate(() => undefined)
         .pathPoints("points")
         .pathPointLat((point: [number, number, number]) => point[0])
         .pathPointLng((point: [number, number, number]) => point[1])
@@ -241,11 +288,13 @@ export default function GameMap({
         .pathColor((path: object) => {
           const kind = (path as NativePath).kind;
           if (kind === "region") return "#ffd447";
+          if (kind === "city-label") return "#050608";
           return "#fff9ec";
         })
         .pathStroke((path: object) => {
           const kind = (path as NativePath).kind;
           if (kind === "region") return 2.58;
+          if (kind === "city-label") return 0.07;
           return 0.16;
         })
         .pathDashLength((path: object) =>
@@ -274,6 +323,10 @@ export default function GameMap({
         .onZoom(({ altitude: zoomAltitude }) => {
           globe.pointRadius((point) =>
             getMarkerRadius(zoomAltitude, (point as NativePoint).kind)
+          );
+          resizePopulationLabelObjects(
+            populationOverlayRef.current,
+            zoomAltitude
           );
         })
         .onPointClick((point) => {
@@ -318,6 +371,9 @@ export default function GameMap({
     return () => {
       disposed = true;
       resizeObserver?.disconnect();
+      disposePopulationOverlay(populationOverlayRef.current);
+      populationOverlayRef.current = [];
+      cityLeaderPathsRef.current = [];
       globeRef.current?._destructor();
       globeRef.current = null;
     };
@@ -333,6 +389,64 @@ export default function GameMap({
 
     setActivePointLabel(null);
   }, [globeReady, region, result, selectedPoint]);
+
+  useEffect(() => {
+    const globe = globeRef.current;
+    if (!globe || !globeReady) return;
+    let cancelled = false;
+
+    disposePopulationOverlay(populationOverlayRef.current);
+    populationOverlayRef.current = [];
+    cityLeaderPathsRef.current = [];
+    globe
+      .customLayerData([])
+      .pathsData(createPaths(region, result));
+    if (!result) return;
+
+    void loadPopulationOverlay(region)
+      .then(({ objects, labels, leaders }) => {
+        if (cancelled) {
+          disposePopulationOverlay(objects);
+          return;
+        }
+        const cityLeaderPaths = createCityLeaderPaths(leaders);
+        const centerLabels = createPopulationCenterLabels(region);
+        const centerLatitude = centerLabels[0].lat;
+        cityLeaderPaths.push({
+          kind: "city-label",
+          points: [
+            [region.center[0], region.center[1], 0.013],
+            [centerLatitude, region.center[1], 0.013]
+          ]
+        });
+        const labelObjects = createPopulationLabelObjects([
+          ...labels,
+          ...centerLabels
+        ]);
+        resizePopulationLabelObjects(
+          labelObjects,
+          globe.pointOfView().altitude
+        );
+        const revealObjects = [...objects, ...labelObjects];
+        populationOverlayRef.current = revealObjects;
+        cityLeaderPathsRef.current = cityLeaderPaths;
+        globe
+          .customLayerData(revealObjects)
+          .pathsData([
+            ...createPaths(region, result),
+            ...cityLeaderPaths
+          ]);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          console.error("Unable to load population reveal overlay.", error);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [globeReady, region, result]);
 
   return (
     <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>
