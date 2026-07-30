@@ -50,7 +50,7 @@ const legacyCachePath = path.join(
 const regionCount = Number(process.env.BORDER_REGION_COUNT ?? 500);
 const minimumRegionAreaKm2 = 100_000;
 const randomSeed =
-  process.env.BORDER_REGION_SEED ?? "dencity-guessr-borders-2020-v2";
+  process.env.BORDER_REGION_SEED ?? "dencity-drop-borders-2020-v2";
 const fullResolutionComponentKeys = new Set(
   (process.env.GHSL_FULL_RESOLUTION_COMPONENTS ?? "")
     .split(",")

@@ -6,8 +6,6 @@ import {
   Mesh,
   MeshBasicMaterial,
   Object3D,
-  Sprite,
-  SpriteMaterial,
   SRGBColorSpace
 } from "three";
 import proj4 from "proj4";
@@ -61,8 +59,13 @@ const GLOBE_RADIUS = 100;
 const OVERLAY_ALTITUDE = 0.006;
 const MESH_SUBDIVISIONS = 16;
 const LOAD_CONCURRENCY = 8;
+const PREPARED_OVERLAY_LIMIT = 2;
 let manifestPromise: Promise<PopulationManifest> | null = null;
 let regionCitiesPromise: Promise<Record<string, City[]>> | null = null;
+const preparedOverlayPromises = new Map<
+  string,
+  Promise<PopulationOverlay>
+>();
 
 function loadManifest(): Promise<PopulationManifest> {
   manifestPromise ??= fetch("/population-tiles/manifest.json").then(
@@ -598,222 +601,30 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-function wrappedLongitudeDifference(first: number, second: number) {
-  return ((first - second + 540) % 360) - 180;
-}
-
-function spreadCityLabels(cities: City[]) {
-  const positions = cities.map((city) => ({
-    city,
-    lat: city.lat,
-    lng: city.lng
-  }));
-
-  for (let iteration = 0; iteration < 80; iteration += 1) {
-    for (let firstIndex = 0; firstIndex < positions.length; firstIndex += 1) {
-      for (
-        let secondIndex = firstIndex + 1;
-        secondIndex < positions.length;
-        secondIndex += 1
-      ) {
-        const first = positions[firstIndex];
-        const second = positions[secondIndex];
-        const meanLatitude = (first.lat + second.lat) / 2;
-        const longitudeScale = Math.max(
-          0.25,
-          Math.cos((meanLatitude * Math.PI) / 180)
-        );
-        let longitudeDifference =
-          wrappedLongitudeDifference(first.lng, second.lng) * longitudeScale;
-        let latitudeDifference = first.lat - second.lat;
-        if (
-          Math.abs(longitudeDifference) < 1e-6 &&
-          Math.abs(latitudeDifference) < 1e-6
-        ) {
-          longitudeDifference = firstIndex % 2 === 0 ? -0.01 : 0.01;
-          latitudeDifference = secondIndex % 2 === 0 ? -0.01 : 0.01;
-        }
-
-        const minimumLongitudeSeparation =
-          0.4 +
-          (first.city.name.length + second.city.name.length) * 0.055;
-        const minimumLatitudeSeparation = 0.48;
-        const longitudeOverlap =
-          minimumLongitudeSeparation - Math.abs(longitudeDifference);
-        const latitudeOverlap =
-          minimumLatitudeSeparation - Math.abs(latitudeDifference);
-        if (longitudeOverlap <= 0 || latitudeOverlap <= 0) continue;
-
-        if (
-          longitudeOverlap / minimumLongitudeSeparation <
-          latitudeOverlap / minimumLatitudeSeparation
-        ) {
-          const adjustment =
-            (longitudeOverlap / longitudeScale) * 0.52;
-          const direction = longitudeDifference < 0 ? -1 : 1;
-          first.lng += adjustment * direction;
-          second.lng -= adjustment * direction;
-        } else {
-          const adjustment = latitudeOverlap * 0.52;
-          const direction = latitudeDifference < 0 ? -1 : 1;
-          first.lat += adjustment * direction;
-          second.lat -= adjustment * direction;
-        }
-      }
-    }
-
-    positions.forEach((position) => {
-      position.lat += (position.city.lat - position.lat) * 0.025;
-      position.lng +=
-        wrappedLongitudeDifference(position.city.lng, position.lng) * 0.025;
-      position.lat = Math.max(-89.5, Math.min(89.5, position.lat));
-      position.lng = ((position.lng + 540) % 360) - 180;
-    });
-  }
-
-  return positions;
-}
-
 function createCityPresentation(cities: City[]) {
   const labels: PopulationCityLabel[] = [];
   const leaders: PopulationCityLeader[] = [];
 
-  spreadCityLabels(cities).forEach(({ city, lat, lng }) => {
+  cities.forEach((city) => {
+    const labelLatitude =
+      city.lat > 88.8 ? city.lat - 0.28 : city.lat + 0.28;
     const baseLabel = {
       ...city,
       kind: "city" as const,
-      lat,
-      lng,
+      lat: labelLatitude,
+      lng: city.lng,
       actualLat: city.lat,
       actualLng: city.lng
     };
     labels.push(baseLabel);
 
-    const latitudeDifference = lat - city.lat;
-    const longitudeDifference = wrappedLongitudeDifference(lng, city.lng);
-    if (Math.hypot(latitudeDifference, longitudeDifference) > 0.08) {
-      leaders.push({
-        start: [city.lat, city.lng],
-        end: [lat, lng]
-      });
-    }
+    leaders.push({
+      start: [city.lat, city.lng],
+      end: [labelLatitude, city.lng]
+    });
   });
 
   return { labels, leaders };
-}
-
-export function createPopulationLabelObjects(
-  labels: PopulationCityLabel[]
-): Object3D[] {
-  return labels.map((label) => {
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Unable to create population label canvas.");
-    const nameFontSize = 48;
-    const populationFontSize = 32;
-    const horizontalPadding = 16;
-    const verticalPadding = 14;
-    const lineGap = 2;
-    const populationText =
-      label.kind === "city"
-        ? `(${label.population.toLocaleString("en-US")})`
-        : "";
-    context.font =
-      `900 ${nameFontSize}px Inter, ui-sans-serif, system-ui, sans-serif`;
-    const nameWidth = Math.ceil(context.measureText(label.name).width);
-    context.font =
-      `500 ${populationFontSize}px Inter, ui-sans-serif, system-ui, sans-serif`;
-    const populationWidth = populationText
-      ? Math.ceil(context.measureText(populationText).width)
-      : 0;
-    canvas.width =
-      Math.max(nameWidth, populationWidth) + horizontalPadding * 2;
-    canvas.height =
-      nameFontSize +
-      (populationText ? lineGap + populationFontSize : 0) +
-      verticalPadding * 2;
-    context.font =
-      `900 ${nameFontSize}px Inter, ui-sans-serif, system-ui, sans-serif`;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.lineJoin = "round";
-    context.miterLimit = 2;
-    context.strokeStyle = "rgba(3, 4, 6, 0.98)";
-    context.lineWidth = 10;
-    const nameY = verticalPadding + nameFontSize / 2;
-    context.strokeText(label.name, canvas.width / 2, nameY);
-    context.fillStyle =
-      label.kind === "population-center" ? "#ffd447" : "#fff9ec";
-    context.fillText(label.name, canvas.width / 2, nameY);
-
-    if (populationText) {
-      const populationY =
-        verticalPadding +
-        nameFontSize +
-        lineGap +
-        populationFontSize / 2;
-      context.font =
-        `500 ${populationFontSize}px Inter, ui-sans-serif, system-ui, sans-serif`;
-      context.lineWidth = 8;
-      context.strokeText(
-        populationText,
-        canvas.width / 2,
-        populationY
-      );
-      context.fillStyle = "#fff9ec";
-      context.fillText(
-        populationText,
-        canvas.width / 2,
-        populationY
-      );
-    }
-
-    const texture = new CanvasTexture(canvas);
-    texture.colorSpace = SRGBColorSpace;
-    texture.needsUpdate = true;
-    const material = new SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthTest: true,
-      depthWrite: false
-    });
-    const sprite = new Sprite(material);
-    const [x, y, z] = globePosition(label.lng, label.lat, 0.016);
-    sprite.position.set(x, y, z);
-    const labelHeight =
-      label.kind === "population-center" ? 0.95 : 1;
-    const labelWidth = labelHeight * (canvas.width / canvas.height);
-    sprite.userData.populationLabelBaseScale = {
-      width: labelWidth,
-      height: labelHeight
-    };
-    sprite.scale.set(labelWidth, labelHeight, 1);
-    sprite.renderOrder = 5;
-    return sprite;
-  });
-}
-
-export function resizePopulationLabelObjects(
-  objects: Object3D[],
-  altitude: number
-) {
-  const scaleFactor = Math.max(
-    0.24,
-    Math.min(1, (altitude / 1.65) ** 1.15)
-  );
-
-  objects.forEach((object) => {
-    if (!(object instanceof Sprite)) return;
-    const baseScale = object.userData.populationLabelBaseScale as
-      | { width: number; height: number }
-      | undefined;
-    if (!baseScale) return;
-    object.scale.set(
-      baseScale.width * scaleFactor,
-      baseScale.height * scaleFactor,
-      1
-    );
-  });
 }
 
 export async function loadPopulationOverlay(
@@ -842,17 +653,53 @@ export async function loadPopulationOverlay(
   return { objects, ...createCityPresentation(cities) };
 }
 
+export function preparePopulationOverlay(
+  region: Region
+): Promise<PopulationOverlay> {
+  const existing = preparedOverlayPromises.get(region.id);
+  if (existing) return existing;
+
+  const prepared = loadPopulationOverlay(region).catch((error) => {
+    if (preparedOverlayPromises.get(region.id) === prepared) {
+      preparedOverlayPromises.delete(region.id);
+    }
+    throw error;
+  });
+  preparedOverlayPromises.set(region.id, prepared);
+
+  while (preparedOverlayPromises.size > PREPARED_OVERLAY_LIMIT) {
+    const oldestRegionId = preparedOverlayPromises.keys().next().value as
+      | string
+      | undefined;
+    if (!oldestRegionId) break;
+    const evicted = preparedOverlayPromises.get(oldestRegionId);
+    preparedOverlayPromises.delete(oldestRegionId);
+    void evicted
+      ?.then(({ objects }) => disposePopulationOverlay(objects))
+      .catch(() => undefined);
+  }
+
+  return prepared;
+}
+
+export function consumePreparedPopulationOverlay(
+  region: Region
+): Promise<PopulationOverlay> {
+  const prepared = preparePopulationOverlay(region);
+  preparedOverlayPromises.delete(region.id);
+  return prepared;
+}
+
 export function disposePopulationOverlay(objects: Object3D[]) {
   objects.forEach((object) => {
     if (object instanceof Mesh) object.geometry.dispose();
-    if (!(object instanceof Mesh) && !(object instanceof Sprite)) return;
+    if (!(object instanceof Mesh)) return;
     const objectMaterial = object.material;
     const materials = Array.isArray(objectMaterial)
       ? objectMaterial
       : [objectMaterial];
     materials.forEach((material) => {
       if (material instanceof MeshBasicMaterial) material.map?.dispose();
-      if (material instanceof SpriteMaterial) material.map?.dispose();
       material.dispose();
     });
   });

@@ -156,8 +156,18 @@ button:focus-visible {
   color: var(--yellow);
 }
 
+.hero-tagline {
+  color: rgba(255, 249, 236, 0.9);
+  font-size: clamp(0.9rem, 1.8vw, 1.08rem);
+  font-weight: 750;
+  line-height: 1.4;
+  margin: clamp(1.85rem, 4.2vh, 2.6rem) auto 0;
+  max-width: 34rem;
+  padding-inline: 0.5rem;
+}
+
 .hero .hero-actions {
-  margin-top: clamp(1.5rem, 4vh, 2.5rem);
+  margin-top: clamp(1.65rem, 4.5vh, 2.8rem);
 }
 
 .daily-summary-label,
@@ -462,6 +472,108 @@ button:focus-visible {
   top: 0.75rem;
   transform: translateX(-50%);
   z-index: 550;
+}
+
+.population-html-label {
+  pointer-events: none;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.city-html-label {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.city-html-pin {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.top-city-label-visible .top-city-html-label,
+.top-city-label-visible .top-city-html-pin,
+.all-city-labels-visible .city-html-label,
+.all-city-labels-visible .city-html-pin {
+  opacity: 1;
+}
+
+.city-label-collision-hidden {
+  opacity: 0 !important;
+}
+
+.city-html-pin-dot {
+  background: #fff;
+  border: 2px solid #050608;
+  border-radius: 50%;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.8);
+  display: block;
+  height: 10px;
+  transform: translate(-50%, -50%);
+  width: 10px;
+}
+
+.population-html-label-content {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+  transform: translateY(-52%);
+  transform-origin: center;
+}
+
+.city-html-label .population-html-label-content {
+  transform:
+    translateY(calc(-52% - 0.35rem))
+    scale(var(--city-label-scale, 1));
+}
+
+.population-html-label-name,
+.population-html-label-population {
+  color: var(--text);
+  paint-order: stroke fill;
+  text-shadow:
+    -2px -2px 0 #000,
+    0 -2px 0 #000,
+    2px -2px 0 #000,
+    -2px 0 0 #000,
+    2px 0 0 #000,
+    -2px 2px 0 #000,
+    0 2px 0 #000,
+    2px 2px 0 #000;
+}
+
+.population-html-label-name {
+  font-size: clamp(1.25rem, 1.7vw, 1.55rem);
+  font-weight: 950;
+  letter-spacing: -0.025em;
+}
+
+.population-html-label-population {
+  font-size: clamp(0.88rem, 1.15vw, 1.05rem);
+  font-weight: 500;
+  margin-top: 0.18rem;
+}
+
+.population-center-html-label .population-html-label-name {
+  color: var(--yellow);
+  font-size: clamp(1.45rem, 2vw, 1.8rem);
+}
+
+.show-zoom-debug::after {
+  background: rgba(5, 6, 8, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  color: white;
+  content: "Camera altitude: " attr(data-camera-altitude);
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 0.45rem 0.6rem;
+  pointer-events: none;
+  position: absolute;
+  right: 0.75rem;
+  top: 0.75rem;
+  z-index: 600;
 }
 
 .map-instruction {
@@ -820,10 +932,17 @@ button:focus-visible {
     display: none;
   }
 
-  .hero-actions {
+  .hero .hero-actions {
     display: grid;
     gap: 0.7rem;
-    margin-top: 1.2rem;
+    margin-top: 1.4rem;
+  }
+
+  .hero-tagline {
+    font-size: clamp(0.82rem, 4vw, 0.95rem);
+    line-height: 1.35;
+    margin-top: clamp(1.45rem, 3.5vh, 1.85rem);
+    max-width: 19rem;
   }
 
   .hero-actions .primary-button,
@@ -869,6 +988,18 @@ button:focus-visible {
 
   .map-instruction {
     max-width: min(190px, 58vw);
+  }
+
+  .population-html-label-name {
+    font-size: clamp(1.05rem, 4.8vw, 1.25rem);
+  }
+
+  .population-html-label-population {
+    font-size: clamp(0.75rem, 3.5vw, 0.9rem);
+  }
+
+  .population-center-html-label .population-html-label-name {
+    font-size: clamp(1.2rem, 5.5vw, 1.45rem);
   }
 
   .map-action-button {

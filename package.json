@@ -6,8 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "generate:borders": "node scripts/generate-border-game-data.mjs",
+    "generate:borders": "node scripts/generate-border-game-data.mjs && node scripts/filter-transoceanic-regions.mjs",
+    "filter:regions": "node scripts/filter-transoceanic-regions.mjs",
     "generate:population-tiles": "node scripts/generate-population-tiles.mjs",
+    "generate:city-labels": "node scripts/generate-region-cities.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -27,6 +29,7 @@
     "@types/react-dom": "^19.1.6",
     "@types/three": "^0.185.0",
     "@types/topojson-client": "^3.1.5",
+    "better-sqlite3": "^13.0.2",
     "geotiff": "^3.0.5",
     "shapefile": "^0.6.6",
     "sharp": "0.35.3",

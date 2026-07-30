@@ -1,6 +1,6 @@
-# Dencity Guessr
+# DenCity Drop
 
-Dencity Guessr is a five-round geography game. Each round highlights a random
+DenCity Drop is a five-round geography game. Each round highlights a random
 region and asks the player to place the point where they think that region's
 population balances. A distance-scaled score awards up to 1,000 points per
 round.
@@ -41,16 +41,23 @@ site's environment-variable settings. The challenge date is calculated in
 
 ## Data methodology
 
-The game contains 500 border regions, each covering at least 100,000 km²:
-406 connected country groups, 80
-connected groups of U.S. states, and 14 connected worldwide state/province
-groups. There are no single-country or single-state rounds. The catalogue
+The game contains 468 playable border regions, each covering at least
+100,000 km². There are no single-country or single-state rounds. The catalogue
 supports Whole World, USA, North America, South America, Europe, Africa, Asia,
 and Oceania filters; Antarctica is omitted. Shared TopoJSON arcs are merged so
 combined regions retain only their exterior perimeter, and enclosed areas are
 included rather than exported as confusing holes. Players may guess anywhere
 on the globe because a population-weighted center can fall over water or
 outside an island region.
+
+A fast post-generation filter removes regions containing multiple substantial
+land clusters separated by more than 600 km of open water. This prevents
+overseas territories from making unrelated landmasses appear adjacent without
+recalculating any population centers. Run it independently with:
+
+```bash
+npm run filter:regions
+```
 
 Every target is calculated from the 2020 GHS-POP R2023A 1 km population raster.
 Border regions use adaptive sampling of that raster for practical generation
@@ -66,7 +73,8 @@ relative to that pool. The remaining slot and all boundary types remain random.
 
 The raw GeoTIFF is intentionally ignored by Git. Download
 `GHS_POP_E2020_GLOBE_R2023A_54009_1000_V1_0.tif` into
-`data/raw/GHS_POP_E2020_1KM/`, then rebuild the generated catalogue with:
+`data/raw/GHS_POP_E2020_1KM/`, then rebuild and filter the generated catalogue
+with:
 
 ```bash
 npm run generate:borders
@@ -81,16 +89,27 @@ population density of its underlying 1 km GHS-POP cell. At reveal time, the
 browser loads only intersecting populated tiles and masks them to the selected
 region before draping them over the globe.
 
-City labels use the GeoNames `cities500` extract under CC BY 4.0. Put
-`cities500.txt` in `data/raw/GeoNames/`, then generate the shared population
-tiles and the one-to-five largest-city labels with:
+City labels primarily use the 2020 population, names, and centroids from the
+GHSL Urban Centre Database R2024A General Characteristics and GHSL themes.
+Extract `GHS_UCDB_THEME_GHSL_GLOBE_R2024A.gpkg` to
+`data/raw/GHSL_UCDB/`. GeoNames `cities500.txt`, stored in
+`data/raw/GeoNames/`, supplies a single fallback label only when a playable
+region contains no GHSL urban centre. Generate the shared population tiles and
+the one-to-five largest urban-centre labels with:
 
 ```bash
 npm run generate:population-tiles
 ```
 
 The generated web assets are stored under `public/population-tiles/`; the raw
-GHSL and GeoNames inputs remain ignored by Git.
+GHSL Urban Centre Database, GHS-POP, and GeoNames inputs remain ignored by Git.
+
+To rebuild only the urban-centre labels without reading the GHS-POP raster or
+rebuilding heatmap tiles, run:
+
+```bash
+npm run generate:city-labels
+```
 
 The game map uses Globe.GL's interactive 3D globe, combining Natural Earth
 country outlines with an unlabeled 2020 EOxCloudless Sentinel-2 satellite

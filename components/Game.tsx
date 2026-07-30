@@ -131,11 +131,11 @@ function displayDate(dateKey: string): string {
 }
 
 function dailyStorageKey(dateKey: string): string {
-  return `dencity-guessr:daily:${dateKey}`;
+  return `dencity-drop:daily:${dateKey}`;
 }
 
 function getDeviceId(): string {
-  const key = "dencity-guessr:device-id";
+  const key = "dencity-drop:device-id";
   const existing = localStorage.getItem(key);
   if (existing) return existing;
   const id = crypto.randomUUID();
@@ -364,9 +364,12 @@ export default function Game() {
           </div>
           <p className="eyebrow">A world population game</p>
           <h1>
-            <span>Den<span className="city-accent">city</span></span>
-            <span>Guessr</span>
+            <span>Den<span className="city-accent">City</span></span>
+            <span>Drop</span>
           </h1>
+          <p className="hero-tagline">
+            Drop your pin on each region&apos;s population center!
+          </p>
           <div className="hero-actions landing-actions">
             <button
               className="primary-button hero-button"
@@ -428,7 +431,7 @@ export default function Game() {
           <header className="game-header">
             <button className="logo-button" onClick={goHome} aria-label="Return home">
               <span className="brand-mark"><span /></span>
-              <strong>Den<span className="city-accent">city</span> Guessr</strong>
+              <strong>Den<span className="city-accent">City</span> Drop</strong>
             </button>
             <div className="round-dots" aria-label={`Round ${roundIndex + 1} of ${ROUND_COUNT}`}>
               {Array.from({ length: ROUND_COUNT }).map((_, index) => {
@@ -460,6 +463,7 @@ export default function Game() {
               <GameMap
                 key={region.id}
                 region={region}
+                nextRegion={rounds[roundIndex + 1]}
                 selectedPoint={selectedPoint}
                 result={currentResult}
                 onSelect={setSelectedPoint}
@@ -571,10 +575,10 @@ export default function Game() {
               In each round, select where you think the population center of the
               highlighted region is located. You may select land or water because
               a region&apos;s population-weighted center can fall outside its
-              borders. There are five rounds. Each round is worth up to 1,000
+              borders. There are five rounds, each round is worth up to 1,000
               points, and closer guesses earn more points. After you lock in a
-              guess, the region reveals its population-density heatmap and
-              labels up to five of its largest cities.
+              guess, the region reveals its population-density heatmap and the
+              actual population center.
             </p>
             <p>
               The Daily Challenge gives everyone the same five Whole World
@@ -609,11 +613,17 @@ export default function Game() {
             </a>{" "}
             worldwide state and province boundaries also come from Natural
             Earth. U.S. state boundaries come from the U.S. Census Bureau
-            through the us-atlas dataset. City labels come from{" "}
-            <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">
-              GeoNames
+            through the us-atlas dataset. Urban-centre labels and their 2020
+            populations come from the{" "}
+            <a
+              href="https://human-settlement.emergency.copernicus.eu/ghs_ucdb_2024.php"
+              target="_blank"
+              rel="noreferrer"
+            >
+              GHSL Urban Centre Database
             </a>
-            .{" "}
+            , with GeoNames used only when a region has no qualifying urban
+            centre.{" "}
             Satellite imagery comes from{" "}
             <a href="https://cloudless.eox.at/" target="_blank" rel="noreferrer">
               EOxCloudless

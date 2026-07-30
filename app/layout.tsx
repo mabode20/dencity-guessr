@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Dencity Guessr",
+  title: "DenCity Drop",
   description: "Guess the population center of a highlighted region."
 };
 
