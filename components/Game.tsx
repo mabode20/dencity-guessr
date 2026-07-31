@@ -336,8 +336,8 @@ export default function Game() {
   async function shareScore() {
     const title =
       sessionType === "daily"
-        ? `${window.location.host} Daily Challenge ${displayDate(dailyDate)}`
-        : `${window.location.host} ${displayDate(dailyDate)}`;
+        ? `www.dencitydrop.com Daily Challenge ${displayDate(dailyDate)}`
+        : `www.dencitydrop.com ${displayDate(dailyDate)}`;
     const roundLine = results
       .map(({ guess }) => `${guess.score}${shareEmoji(guess.score)}`)
       .join(" ");
@@ -567,9 +567,14 @@ export default function Game() {
           <DensityExample />
           <div className="how-explanation">
             <p>
-              Population density is uneven. In this example, brighter colors show
-              where more people live. The population center is the point where all
-              of those people would balance on the map.
+              Your goal is to drop your pin on the region&apos;s population center.
+              This is <strong className="how-highlight">NOT</strong> the most
+              populous city. Instead, picture a flat, weightless map where each
+              person is represented by an identical weight. {" "}
+              <strong className="how-highlight">
+                The population center is the exact spot where this map would
+                balance perfectly without tipping.
+              </strong>
             </p>
             <p>
               In each round, select where you think the population center of the

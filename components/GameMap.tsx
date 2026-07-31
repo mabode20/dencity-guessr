@@ -244,7 +244,7 @@ function createRegionPaths(region: Region): NativePath[] {
     polygon.map((ring) => ({
         kind: "region" as const,
         points: ring.map(
-          ([lng, lat]) => [lat, lng, 0.008] as [number, number, number]
+          ([lng, lat]) => [lat, lng, 0.002] as [number, number, number]
         )
       }))
   );
@@ -294,8 +294,8 @@ function createPaths(region: Region, result: Guess | null): NativePath[] {
     paths.push({
       kind: "result",
       points: [
-        [result.point[0], result.point[1], 0.018],
-        [region.center[0], region.center[1], 0.018]
+        [result.point[0], result.point[1], 0.0045],
+        [region.center[0], region.center[1], 0.0045]
       ]
     });
   }
@@ -309,8 +309,8 @@ function createCityLeaderPaths(
   return leaders.map(({ start, end }) => ({
     kind: "city-label",
     points: [
-      [start[0], start[1], 0.013],
-      [end[0], end[1], 0.013]
+      [start[0], start[1], 0.00325],
+      [end[0], end[1], 0.00325]
     ]
   }));
 }
@@ -484,7 +484,7 @@ export default function GameMap({
         .polygonCapColor("rgba(0,0,0,0)")
         .polygonSideColor("rgba(0,0,0,0)")
         .polygonStrokeColor("rgba(255,249,236,0.55)")
-        .polygonAltitude(0.003)
+        .polygonAltitude(0.00075)
         .polygonsTransitionDuration(0)
         .customLayerData([])
         .customThreeObject((object) => object as Object3D)
@@ -492,7 +492,7 @@ export default function GameMap({
         .htmlElementsData([])
         .htmlLat("lat")
         .htmlLng("lng")
-        .htmlAltitude(0.016)
+        .htmlAltitude(0.004)
         .htmlElement((label: object) =>
           (label as NativeHtmlLabel).element
         )
@@ -530,9 +530,9 @@ export default function GameMap({
         .pointLabel("label")
         .pointAltitude((point) => {
           const kind = (point as NativePoint).kind;
-          if (kind === "center-halo") return 0.0185;
-          if (kind === "center") return 0.0195;
-          return 0.018;
+          if (kind === "center-halo") return 0.004625;
+          if (kind === "center") return 0.004875;
+          return 0.0045;
         })
         .pointRadius((point) =>
           getMarkerRadius(altitude, (point as NativePoint).kind)
@@ -675,8 +675,8 @@ export default function GameMap({
         cityLeaderPaths.push({
           kind: "city-label",
           points: [
-            [region.center[0], region.center[1], 0.013],
-            [centerLatitude, region.center[1], 0.013]
+            [region.center[0], region.center[1], 0.00325],
+            [centerLatitude, region.center[1], 0.00325]
           ]
         });
         const htmlLabels = createPopulationHtmlLabels([

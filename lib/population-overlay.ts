@@ -56,7 +56,7 @@ export type PopulationOverlay = {
 const MOLLWEIDE_PROJECTION =
   "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs";
 const GLOBE_RADIUS = 100;
-const OVERLAY_ALTITUDE = 0.006;
+const OVERLAY_ALTITUDE = 0.0015;
 const MESH_SUBDIVISIONS = 16;
 const LOAD_CONCURRENCY = 8;
 const PREPARED_OVERLAY_LIMIT = 2;

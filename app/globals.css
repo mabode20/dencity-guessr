@@ -842,6 +842,11 @@ button:focus-visible {
   font-weight: 850;
 }
 
+.how-highlight {
+  color: var(--yellow);
+  font-weight: 900;
+}
+
 .modal-note {
   background: rgba(255, 212, 71, 0.1);
   border-left: 3px solid var(--yellow);
