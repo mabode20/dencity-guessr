@@ -80,13 +80,12 @@ function tableUrl(query = ""): string {
 
 export async function findDailyCompletion(
   date: string,
-  deviceHash: string,
-  ipHash: string
+  deviceHash: string
 ): Promise<DailyCompletion | null> {
   const query = new URLSearchParams({
     select: "challenge_date,results,total_score",
     challenge_date: `eq.${date}`,
-    or: `(device_hash.eq.${deviceHash},ip_hash.eq.${ipHash})`,
+    device_hash: `eq.${deviceHash}`,
     limit: "1"
   });
   const response = await fetch(tableUrl(`?${query}`), {

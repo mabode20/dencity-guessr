@@ -26,8 +26,7 @@ export async function POST(request: NextRequest) {
     const identity = dailyIdentity(request, deviceId);
     const completion = await findDailyCompletion(
       identity.date,
-      identity.deviceHash,
-      identity.ipHash
+      identity.deviceHash
     );
     return NextResponse.json({
       configured: true,

@@ -19,7 +19,9 @@ Then open `http://localhost:3000`.
 The Daily Challenge uses Supabase so a completion survives cleared browser
 storage and can be reopened later. The server stores a daily salted hash of the
 browser's anonymous device ID, a separate daily salted hash of the connecting
-IP address, and the five compact results. Raw IP addresses are never stored.
+IP address, and the five compact results. The device hash is the completion
+identity; the non-unique IP hash is retained only for aggregate abuse
+monitoring. Raw IP addresses are never stored.
 
 1. Create a Supabase project.
 2. Open its SQL Editor and run `supabase/schema.sql`.
@@ -32,6 +34,11 @@ IP address, and the five compact results. Raw IP addresses are never stored.
    ```
 
 6. Restart `npm run dev`.
+
+For a Supabase project created before shared-IP support was added, run
+`supabase/migrations/20260803_allow_shared_daily_ip.sql` once in the Supabase
+SQL Editor. This removes the old per-IP uniqueness constraint without deleting
+existing completions.
 
 Never expose `SUPABASE_SECRET_KEY` in a variable whose name starts with
 `NEXT_PUBLIC_`. The legacy `SUPABASE_SERVICE_ROLE_KEY` is also accepted by the

@@ -67,8 +67,7 @@ export async function POST(request: NextRequest) {
     const identity = dailyIdentity(request, body.deviceId);
     const existing = await findDailyCompletion(
       identity.date,
-      identity.deviceHash,
-      identity.ipHash
+      identity.deviceHash
     );
     if (existing) {
       return NextResponse.json(
@@ -90,8 +89,7 @@ export async function POST(request: NextRequest) {
     } catch {
       const racedCompletion = await findDailyCompletion(
         identity.date,
-        identity.deviceHash,
-        identity.ipHash
+        identity.deviceHash
       );
       if (racedCompletion) {
         return NextResponse.json(
