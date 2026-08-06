@@ -2,12 +2,26 @@ import "server-only";
 
 import { createHmac } from "node:crypto";
 import type { NextRequest } from "next/server";
+import borderGameData from "@/data/border-game-data.json";
+import { createCenterMixRounds, type Region } from "@/lib/game";
 
 export type DailyCompletion = {
   challenge_date: string;
   results: unknown;
   total_score: number;
 };
+
+export type DailyChallenge = {
+  challenge_date: string;
+  region_ids: string[];
+  selection_version: string;
+};
+
+const minimumRegionAreaKm2 = 100_000;
+const playableRegions = (borderGameData.regions as Region[]).filter(
+  ({ areaKm2 }) => areaKm2 >= minimumRegionAreaKm2
+);
+const dailySelectionVersion = "overlap-v1";
 
 export function dailyStorageConfigured(): boolean {
   return Boolean(
@@ -28,6 +42,13 @@ export function easternDateKey(date = new Date()): string {
   const value = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? "";
   return `${value("year")}-${value("month")}-${value("day")}`;
+}
+
+export function nextEasternDateKey(date = new Date()): string {
+  const [year, month, day] = easternDateKey(date).split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + 1, 12))
+    .toISOString()
+    .slice(0, 10);
 }
 
 function requiredEnvironment(name: string): string {
@@ -74,8 +95,71 @@ function supabaseHeaders(prefer?: string): HeadersInit {
   };
 }
 
-function tableUrl(query = ""): string {
+function completionTableUrl(query = ""): string {
   return `${requiredEnvironment("SUPABASE_URL")}/rest/v1/daily_completions${query}`;
+}
+
+function challengeTableUrl(query = ""): string {
+  return `${requiredEnvironment("SUPABASE_URL")}/rest/v1/daily_challenges${query}`;
+}
+
+export function calculateDailyRegionIds(date: string): string[] {
+  return createCenterMixRounds(playableRegions, `daily:${date}`).map(
+    ({ id }) => id
+  );
+}
+
+export async function findDailyChallenge(
+  date: string
+): Promise<DailyChallenge | null> {
+  const query = new URLSearchParams({
+    select: "challenge_date,region_ids,selection_version",
+    challenge_date: `eq.${date}`,
+    limit: "1"
+  });
+  const response = await fetch(challengeTableUrl(`?${query}`), {
+    headers: supabaseHeaders(),
+    cache: "no-store"
+  });
+  if (!response.ok) {
+    throw new Error(`Supabase challenge lookup failed: ${response.status}`);
+  }
+  const rows = (await response.json()) as DailyChallenge[];
+  return rows[0] ?? null;
+}
+
+export async function createDailyChallengeIfMissing(
+  date: string
+): Promise<DailyChallenge> {
+  const existing = await findDailyChallenge(date);
+  if (existing) return existing;
+
+  const regionIds = calculateDailyRegionIds(date);
+  if (regionIds.length !== 5 || new Set(regionIds).size !== 5) {
+    throw new Error("Daily challenge generation did not produce five unique regions.");
+  }
+
+  const response = await fetch(challengeTableUrl(), {
+    method: "POST",
+    headers: supabaseHeaders("resolution=ignore-duplicates,return=representation"),
+    body: JSON.stringify({
+      challenge_date: date,
+      region_ids: regionIds,
+      selection_version: dailySelectionVersion
+    }),
+    cache: "no-store"
+  });
+  if (!response.ok) {
+    throw new Error(`Supabase challenge insert failed: ${response.status}`);
+  }
+  const inserted = (await response.json()) as DailyChallenge[];
+  if (inserted[0]) return inserted[0];
+
+  const racedChallenge = await findDailyChallenge(date);
+  if (!racedChallenge) {
+    throw new Error("Could not read the daily challenge after creating it.");
+  }
+  return racedChallenge;
 }
 
 export async function findDailyCompletion(
@@ -88,7 +172,7 @@ export async function findDailyCompletion(
     device_hash: `eq.${deviceHash}`,
     limit: "1"
   });
-  const response = await fetch(tableUrl(`?${query}`), {
+  const response = await fetch(completionTableUrl(`?${query}`), {
     headers: supabaseHeaders(),
     cache: "no-store"
   });
@@ -104,7 +188,7 @@ export async function createDailyCompletion(input: {
   results: unknown;
   totalScore: number;
 }): Promise<DailyCompletion> {
-  const response = await fetch(tableUrl(), {
+  const response = await fetch(completionTableUrl(), {
     method: "POST",
     headers: supabaseHeaders("return=representation"),
     body: JSON.stringify({

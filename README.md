@@ -35,6 +35,26 @@ monitoring. Raw IP addresses are never stored.
 
 6. Restart `npm run dev`.
 
+Daily region IDs are prepared before the day begins and stored in
+`public.daily_challenges`. A Netlify Scheduled Function runs at both possible
+UTC equivalents of 11:55 p.m. Eastern, checks the actual Eastern clock, and
+creates the following day's five-region lock. Player requests only read this
+row; they never generate or replace it.
+
+Generate a separate scheduler secret and add it to both `.env.local` and the
+Netlify site's environment variables as `DAILY_SCHEDULER_SECRET`:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+For an existing Supabase project, run
+`supabase/migrations/20260806_lock_daily_region_ids.sql` in the SQL Editor
+before deploying this version. The Netlify schedule only runs on published
+production deploys. To create the initial current-day row after the first
+deployment, make one authenticated POST to `/api/daily/prepare` with a JSON
+body containing the Eastern date. Subsequent days are created automatically.
+
 For a Supabase project created before shared-IP support was added, run
 `supabase/migrations/20260803_allow_shared_daily_ip.sql` once in the Supabase
 SQL Editor. This removes the old per-IP uniqueness constraint without deleting

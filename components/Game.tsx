@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import GameMap from "@/components/GameMap";
 import borderGameData from "@/data/border-game-data.json";
+import retiredBorderRegions from "@/data/retired-border-regions.json";
 import {
   formatDistance,
+  createCenterMixRounds,
   MAX_ROUND_SCORE,
   ROUND_COUNT,
   scoreGuess,
   scoreTone,
-  seededShuffle,
-  shuffle,
   type Guess,
   type Region,
   type RoundResult
@@ -47,67 +47,6 @@ const MINIMUM_BORDER_REGION_AREA_KM2 = 100_000;
 const borderRegions = (borderGameData.regions as Region[]).filter(
   ({ areaKm2 }) => areaKm2 >= MINIMUM_BORDER_REGION_AREA_KM2
 );
-
-function createCenterMixRounds(regions: Region[], seed?: string): Region[] {
-  const randomize = (items: Region[], suffix: string) =>
-    seed ? seededShuffle(items, `${seed}:${suffix}`) : shuffle(items);
-  const hasOffsetBands = regions.some(({ centerOffsetBand }) =>
-    Boolean(centerOffsetBand)
-  );
-  let farRegions = regions.filter(
-    ({ centerOffsetBand }) => centerOffsetBand === "far"
-  );
-  let nearRegions = regions.filter(
-    ({ centerOffsetBand }) => centerOffsetBand === "near"
-  );
-  if (regions.length < ROUND_COUNT) {
-    return randomize(regions, "unbanded").slice(0, ROUND_COUNT);
-  }
-  if (!hasOffsetBands || farRegions.length < 3 || nearRegions.length < 1) {
-    const ranked = [...regions].sort(
-      (first, second) =>
-        (first.populationCenterOffsetRatio ?? 0) -
-        (second.populationCenterOffsetRatio ?? 0)
-    );
-    nearRegions = ranked.slice(0, 1);
-    farRegions = ranked.slice(-3);
-  }
-
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const candidateRounds = randomize(regions, `attempt-${attempt}`).slice(
-      0,
-      ROUND_COUNT
-    );
-    const farRegionCount = candidateRounds.filter(
-      ({ centerOffsetBand }) => centerOffsetBand === "far"
-    ).length;
-    const hasNearRegion = candidateRounds.some(
-      ({ centerOffsetBand }) => centerOffsetBand === "near"
-    );
-
-    if (farRegionCount >= 3 && hasNearRegion) {
-      return candidateRounds;
-    }
-  }
-
-  const guaranteedRegions = [
-    ...randomize(
-      farRegions,
-      "far"
-    ).slice(0, 3),
-    ...randomize(
-      nearRegions,
-      "near"
-    ).slice(0, 1)
-  ];
-  const guaranteedIds = new Set(guaranteedRegions.map(({ id }) => id));
-  const finalRegion = randomize(
-    regions.filter(({ id }) => !guaranteedIds.has(id)),
-    "final"
-  )[0];
-
-  return randomize([...guaranteedRegions, finalRegion], "order");
-}
 
 function easternDateKey(date = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -152,7 +91,11 @@ function shareEmoji(score: number): string {
 }
 
 function hydrateDailyResults(stored: StoredDailyResult[]): RoundResult[] {
-  const regionsById = new Map(borderRegions.map((region) => [region.id, region]));
+  const regionsById = new Map(
+    [...borderRegions, ...(retiredBorderRegions.regions as Region[])].map(
+      (region) => [region.id, region]
+    )
+  );
   return stored.flatMap(({ regionId, guess }) => {
     const savedRegion = regionsById.get(regionId);
     return savedRegion ? [{ region: savedRegion, guess }] : [];
@@ -173,6 +116,7 @@ export default function Game() {
   const [sessionType, setSessionType] = useState<SessionType>("standard");
   const [dailyComplete, setDailyComplete] = useState(false);
   const [dailyLoading, setDailyLoading] = useState(false);
+  const [dailyError, setDailyError] = useState("");
   const [shareStatus, setShareStatus] = useState("");
   const dailyDate = easternDateKey();
 
@@ -209,15 +153,24 @@ export default function Game() {
 
   function beginSession(
     nextSessionType: SessionType,
-    selectedArea = area
+    selectedArea = area,
+    fixedRegionIds?: string[]
   ) {
     const eligibleRegions = regionsForArea(borderRegions, selectedArea);
-    const nextRounds = createCenterMixRounds(
-      eligibleRegions,
-      nextSessionType === "daily" ? `daily:${dailyDate}` : undefined
-    );
+    const regionsById = new Map(eligibleRegions.map((region) => [region.id, region]));
+    const nextRounds = fixedRegionIds
+      ? fixedRegionIds.flatMap((id) => {
+          const fixedRegion = regionsById.get(id);
+          return fixedRegion ? [fixedRegion] : [];
+        })
+      : createCenterMixRounds(eligibleRegions);
 
-    if (nextRounds.length < ROUND_COUNT) return;
+    if (nextRounds.length < ROUND_COUNT) {
+      if (nextSessionType === "daily") {
+        setDailyError("Today's daily challenge contains a region that is unavailable in this deployment.");
+      }
+      return;
+    }
     setArea(selectedArea);
     setSessionType(nextSessionType);
     setRounds(nextRounds);
@@ -230,6 +183,7 @@ export default function Game() {
     setShowAbout(false);
     setShowAreaMenu(false);
     setShareStatus("");
+    setDailyError("");
   }
 
   function startGame() {
@@ -251,6 +205,14 @@ export default function Game() {
   async function openDailyChallenge() {
     if (dailyLoading) return;
     setDailyLoading(true);
+    setDailyError("");
+
+    const localRecord = localStorage.getItem(dailyStorageKey(dailyDate));
+    if (localRecord) {
+      openSavedDaily(JSON.parse(localRecord).results);
+      setDailyLoading(false);
+      return;
+    }
 
     try {
       const response = await fetch("/api/daily/status", {
@@ -258,26 +220,25 @@ export default function Game() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ deviceId: getDeviceId() })
       });
-      if (response.ok) {
-        const status = await response.json();
-        if (status.completed && status.results) {
-          openSavedDaily(hydrateDailyResults(status.results));
-          return;
-        }
+      const status = await response.json();
+      if (!response.ok) {
+        throw new Error(status.error ?? "Unable to load the daily challenge.");
       }
-    } catch {
-      // Local development still supports the saved result if Supabase is offline.
+      if (status.completed && status.results) {
+        openSavedDaily(hydrateDailyResults(status.results));
+        return;
+      }
+      if (!status.available || !Array.isArray(status.regionIds)) {
+        throw new Error(status.error ?? "Today's daily challenge is not available yet.");
+      }
+      beginSession("daily", "whole-world", status.regionIds);
+    } catch (error) {
+      setDailyError(
+        error instanceof Error ? error.message : "Unable to load the daily challenge."
+      );
     } finally {
       setDailyLoading(false);
     }
-
-    const localRecord = localStorage.getItem(dailyStorageKey(dailyDate));
-    if (localRecord) {
-      openSavedDaily(JSON.parse(localRecord).results);
-      return;
-    }
-
-    beginSession("daily", "whole-world");
   }
 
   function submitGuess() {
@@ -423,6 +384,9 @@ export default function Game() {
               How to play
             </button>
           </div>
+          {dailyError && (
+            <p className="daily-error" role="alert">{dailyError}</p>
+          )}
         </div>
       </section>
 

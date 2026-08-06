@@ -21,6 +21,7 @@ type GameMapProps = {
   selectedPoint: [number, number] | null;
   result: Guess | null;
   onSelect: (point: [number, number]) => void;
+  reviewMode?: boolean;
 };
 
 type NativePoint = {
@@ -415,13 +416,15 @@ export default function GameMap({
   nextRegion,
   selectedPoint,
   result,
-  onSelect
+  onSelect,
+  reviewMode = false
 }: GameMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const globeRef = useRef<GlobeInstance | null>(null);
   const regionRef = useRef(region);
   const resultRef = useRef(result);
   const onSelectRef = useRef(onSelect);
+  const reviewModeRef = useRef(reviewMode);
   const populationOverlayRef = useRef<Object3D[]>([]);
   const cityLeaderPathsRef = useRef<NativePath[]>([]);
   const [globeReady, setGlobeReady] = useState(false);
@@ -430,6 +433,7 @@ export default function GameMap({
   regionRef.current = region;
   resultRef.current = result;
   onSelectRef.current = onSelect;
+  reviewModeRef.current = reviewMode;
 
   useEffect(() => {
     let disposed = false;
@@ -557,12 +561,12 @@ export default function GameMap({
           container.style.cursor = point ? "pointer" : "crosshair";
         })
         .onGlobeClick(({ lat, lng }) => {
-          if (!resultRef.current) {
+          if (!resultRef.current && !reviewModeRef.current) {
             onSelectRef.current([lat, lng]);
           }
         })
         .onPolygonClick((_polygon, _event, { lat, lng }) => {
-          if (!resultRef.current) {
+          if (!resultRef.current && !reviewModeRef.current) {
             onSelectRef.current([lat, lng]);
           }
         })
@@ -609,6 +613,7 @@ export default function GameMap({
   }, []);
 
   useEffect(() => {
+    if (reviewMode) return;
     let cancelled = false;
 
     void preparePopulationOverlay(region)
@@ -636,7 +641,7 @@ export default function GameMap({
     return () => {
       cancelled = true;
     };
-  }, [nextRegion, region]);
+  }, [nextRegion, region, reviewMode]);
 
   useEffect(() => {
     const globe = globeRef.current;
@@ -713,7 +718,7 @@ export default function GameMap({
   }, [globeReady, region, result]);
 
   return (
-    <div className={`map-wrap globe-wrap ${result ? "revealed" : ""}`}>
+    <div className={`map-wrap globe-wrap ${result ? "revealed" : ""} ${reviewMode ? "review-map-mode" : ""}`}>
       <div
         ref={containerRef}
         className="globe-map"

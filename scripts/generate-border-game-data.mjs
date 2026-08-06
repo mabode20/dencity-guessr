@@ -11,6 +11,10 @@ import * as shapefile from "shapefile";
 import countriesTopology from "world-atlas/countries-110m.json" with { type: "json" };
 import statesTopology from "us-atlas/states-10m.json" with { type: "json" };
 import countriesMetadata from "world-countries/countries.json" with { type: "json" };
+import {
+  isTransoceanicRegion,
+  regionSignature
+} from "./lib/region-validation.mjs";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const rootDirectory = path.resolve(currentDirectory, "..");
@@ -47,7 +51,10 @@ const legacyCachePath = path.join(
   "data",
   "border-component-cache-solid-regions.json"
 );
+const appendRegionCount = Number(process.env.BORDER_APPEND_COUNT ?? 0);
 const regionCount = Number(process.env.BORDER_REGION_COUNT ?? 500);
+const requestedRegionCount = appendRegionCount || regionCount;
+const appendMode = appendRegionCount > 0;
 const minimumRegionAreaKm2 = 100_000;
 const randomSeed =
   process.env.BORDER_REGION_SEED ?? "dencity-drop-borders-2020-v2";
@@ -818,6 +825,19 @@ function createRegion({
 async function main() {
   const startedAt = Date.now();
   const random = createSeededRandom(randomSeed);
+  const existingData = appendMode
+    ? JSON.parse(fs.readFileSync(outputPath, "utf8"))
+    : null;
+  const existingRegions = existingData?.regions ?? [];
+  const existingSignatures = new Set(existingRegions.map(regionSignature));
+  const desiredCountryCount = Math.round(requestedRegionCount * (406 / 500));
+  const desiredStateCount = Math.round(requestedRegionCount * (80 / 500));
+  const desiredAdminCount =
+    requestedRegionCount - desiredCountryCount - desiredStateCount;
+  const countryCandidateCount =
+    desiredCountryCount + Math.max(60, Math.ceil(desiredCountryCount * 0.18));
+  const stateCandidateCount =
+    desiredStateCount + Math.max(24, Math.ceil(desiredStateCount * 0.25));
   const admin1 = await loadAdmin1Boundaries();
   const adminTargets = new Map([
     ["north-america", 2],
@@ -919,13 +939,13 @@ async function main() {
       stats.totalPopulation >= 250_000 &&
       stats.includedCellCount >= 10_000
   );
-  const countryGroupCount = 406;
-  const stateGroupCount = 80;
+  const countryGroupCount = desiredCountryCount;
+  const stateGroupCount = desiredStateCount;
   const countryGroupCandidates = createConnectedGroups({
     components: playableCountries,
     componentByIndex: countryComponentByIndex,
     adjacency: countryNeighbors,
-    count: countryGroupCount + 35,
+    count: countryCandidateCount,
     minimumSize: 2,
     maximumSize: 7,
     random
@@ -934,7 +954,7 @@ async function main() {
     components: stateComponents,
     componentByIndex: stateComponentByIndex,
     adjacency: stateNeighbors,
-    count: stateGroupCount + 20,
+    count: stateCandidateCount,
     minimumSize: 2,
     maximumSize: 8,
     random
@@ -943,14 +963,12 @@ async function main() {
     .filter(
       (components) =>
         combineStats(components).includedCellCount >= minimumRegionAreaKm2
-    )
-    .slice(0, countryGroupCount);
+    );
   const stateGroups = stateGroupCandidates
     .filter(
       (components) =>
         combineStats(components).includedCellCount >= minimumRegionAreaKm2
-    )
-    .slice(0, stateGroupCount);
+    );
 
   if (countryGroups.length < countryGroupCount) {
     throw new Error(
@@ -974,9 +992,9 @@ async function main() {
         `Only ${valid.length}/${target} Admin-1 groups for ${area} meet the ${minimumRegionAreaKm2.toLocaleString()} km² minimum.`
       );
     }
-    return valid.slice(0, target);
+    return valid;
   });
-  const regions = [
+  const candidateRegions = [
     ...countryGroups.map((components, index) =>
       createRegion({
         id: `countries-${String(index + 1).padStart(3, "0")}`,
@@ -1032,6 +1050,77 @@ async function main() {
     )
   ];
 
+  const usedSignatures = new Set(existingSignatures);
+  function selectRegions(candidates, count, prefix, label) {
+    const accepted = [];
+    let rejectedDuplicates = 0;
+    let rejectedTransoceanic = 0;
+
+    for (const candidate of candidates) {
+      const signature = regionSignature(candidate);
+      if (usedSignatures.has(signature)) {
+        rejectedDuplicates += 1;
+        continue;
+      }
+      if (isTransoceanicRegion(candidate)) {
+        rejectedTransoceanic += 1;
+        continue;
+      }
+      usedSignatures.add(signature);
+      accepted.push(candidate);
+      if (accepted.length === count) break;
+    }
+
+    if (accepted.length < count) {
+      throw new Error(
+        `Only ${accepted.length}/${count} unique, non-transoceanic ${label.toLowerCase()} regions were available. ` +
+          `Rejected ${rejectedDuplicates} duplicates and ${rejectedTransoceanic} transoceanic candidates.`
+      );
+    }
+
+    const lastSequence = existingRegions.reduce((maximum, region) => {
+      const match = region.id.match(new RegExp(`^${prefix}-(\\d+)$`));
+      return match ? Math.max(maximum, Number(match[1])) : maximum;
+    }, 0);
+
+    return accepted.map((region, index) => {
+      const sequence = lastSequence + index + 1;
+      const displaySequence = String(sequence).padStart(3, "0");
+      const name = `${label} group ${displaySequence}`;
+      return {
+        ...region,
+        id: `${prefix}-${displaySequence}`,
+        name,
+        geometry: {
+          ...region.geometry,
+          properties: { name }
+        }
+      };
+    });
+  }
+
+  const generatedRegions = [
+    ...selectRegions(
+      candidateRegions.filter(({ id }) => id.startsWith("countries-")),
+      desiredCountryCount,
+      "countries",
+      "Country"
+    ),
+    ...selectRegions(
+      candidateRegions.filter(({ id }) => id.startsWith("states-")),
+      desiredStateCount,
+      "states",
+      "State"
+    ),
+    ...selectRegions(
+      candidateRegions.filter(({ id }) => id.startsWith("admin1-")),
+      desiredAdminCount,
+      "admin1",
+      "Subdivision"
+    )
+  ];
+  const regions = [...existingRegions, ...generatedRegions];
+
   [...regions]
     .sort(
       (first, second) =>
@@ -1048,8 +1137,10 @@ async function main() {
             : "far";
     });
 
-  if (regions.length !== regionCount) {
-    throw new Error(`Generated ${regions.length}, expected ${regionCount}.`);
+  if (generatedRegions.length !== requestedRegionCount) {
+    throw new Error(
+      `Generated ${generatedRegions.length}, expected ${requestedRegionCount}.`
+    );
   }
   if (regions.some(({ areaKm2 }) => areaKm2 < minimumRegionAreaKm2)) {
     throw new Error(
@@ -1057,14 +1148,13 @@ async function main() {
     );
   }
 
-  const output = {
-    metadata: {
+  const generatedMetadata = {
       source: "GHS-POP R2023A",
       sourceDoi: "10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE",
       epoch: 2020,
       resolutionMeters: 1000,
       projection: "World Mollweide",
-      regionCount,
+      regionCount: regions.length,
       minimumRegionAreaKm2,
       generatorSeed: randomSeed,
       boundarySources: [
@@ -1072,14 +1162,30 @@ async function main() {
         "Natural Earth Admin-1 states and provinces",
         "U.S. Census Bureau via us-atlas"
       ]
-    },
+  };
+  const output = {
+    metadata: appendMode
+      ? {
+          ...existingData.metadata,
+          regionCount: regions.length,
+          minimumRegionAreaKm2,
+          appendBatches: [
+            ...(existingData.metadata.appendBatches ?? []),
+            {
+              seed: randomSeed,
+              regionCount: generatedRegions.length,
+              appendedAt: new Date().toISOString()
+            }
+          ]
+        }
+      : generatedMetadata,
     regions
   };
 
   fs.writeFileSync(temporaryOutputPath, `${JSON.stringify(output)}\n`);
   fs.renameSync(temporaryOutputPath, outputPath);
   console.log(
-    `Wrote ${regions.length} exterior-only border regions to ${outputPath} in ${Math.round(
+    `${appendMode ? `Appended ${generatedRegions.length} regions; ${regions.length} total` : `Wrote ${regions.length} regions`} to ${outputPath} in ${Math.round(
       (Date.now() - startedAt) / 1000
     )} seconds.`
   );

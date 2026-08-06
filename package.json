@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "generate:borders": "node scripts/generate-border-game-data.mjs && node scripts/filter-transoceanic-regions.mjs",
+    "generate:borders:append": "node scripts/append-border-regions.mjs && node scripts/generate-region-cities.mjs",
     "filter:regions": "node scripts/filter-transoceanic-regions.mjs",
     "generate:population-tiles": "node scripts/generate-population-tiles.mjs",
     "generate:city-labels": "node scripts/generate-region-cities.mjs",

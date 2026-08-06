@@ -3,7 +3,8 @@ import {
   createDailyCompletion,
   dailyStorageConfigured,
   dailyIdentity,
-  findDailyCompletion
+  findDailyChallenge,
+  findDailyCompletion,
 } from "@/lib/daily-server";
 
 export const runtime = "nodejs";
@@ -65,6 +66,24 @@ export async function POST(request: NextRequest) {
     }
 
     const identity = dailyIdentity(request, body.deviceId);
+    const challenge = await findDailyChallenge(identity.date);
+    if (!challenge) {
+      return NextResponse.json(
+        { error: "Today's daily challenge has not been prepared." },
+        { status: 503 }
+      );
+    }
+    const submittedRegionIds = body.results.map(({ regionId }) => regionId);
+    if (
+      submittedRegionIds.some(
+        (regionId, index) => regionId !== challenge.region_ids[index]
+      )
+    ) {
+      return NextResponse.json(
+        { error: "Results do not match today's locked daily challenge." },
+        { status: 409 }
+      );
+    }
     const existing = await findDailyCompletion(
       identity.date,
       identity.deviceHash

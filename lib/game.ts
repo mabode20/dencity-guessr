@@ -1,3 +1,4 @@
+import { geoContains } from "d3-geo";
 import type { Feature, MultiPolygon, Polygon } from "geojson";
 
 export type RegionGeometry = Feature<Polygon | MultiPolygon, {
@@ -42,6 +43,74 @@ export const MAX_ROUND_SCORE = 1000;
 const PERFECT_SCORE_TOLERANCE = 0.02;
 const SCORE_CURVE_STEEPNESS = 2.6;
 const SCORE_CURVE_EXPONENT = 1.25;
+const SIGNIFICANT_TERRITORY_OVERLAP = 0.35;
+
+type RegionComponentFamily = "countries" | "states" | "admin1" | "unknown";
+
+function regionComponentFamily(region: Region): RegionComponentFamily {
+  if (region.id.startsWith("countries-")) return "countries";
+  if (region.id.startsWith("states-")) return "states";
+  if (region.id.startsWith("admin1-")) return "admin1";
+  return "unknown";
+}
+
+function regionComponentIds(region: Region): string[] {
+  const family = regionComponentFamily(region);
+  if (family === "countries" || family === "states") {
+    return region.code.split("-").filter(Boolean);
+  }
+  if (family === "admin1") {
+    return region.code.match(/[A-Z]{3}-\d+/g) ?? [];
+  }
+  return [region.code];
+}
+
+function sharedFraction(first: string[], second: string[]): number {
+  if (first.length === 0 || second.length === 0) return 0;
+  const secondIds = new Set(second);
+  const sharedCount = new Set(first.filter((id) => secondIds.has(id))).size;
+  return sharedCount / Math.min(first.length, second.length);
+}
+
+export function territoryOverlapScore(first: Region, second: Region): number {
+  const firstFamily = regionComponentFamily(first);
+  const secondFamily = regionComponentFamily(second);
+
+  if (firstFamily === secondFamily) {
+    return sharedFraction(
+      regionComponentIds(first),
+      regionComponentIds(second)
+    );
+  }
+
+  const oneIsCountryGroup =
+    firstFamily === "countries" || secondFamily === "countries";
+  if (oneIsCountryGroup) {
+    const countryRegion = firstFamily === "countries" ? first : second;
+    const subnationalRegion = firstFamily === "countries" ? second : first;
+    return sharedFraction(
+      countryRegion.memberBoundaryIds ?? [],
+      subnationalRegion.memberBoundaryIds ?? []
+    );
+  }
+
+  const firstCenterInsideSecond = geoContains(
+    second.geometry,
+    [first.geographicCenter?.[1] ?? first.center[1], first.geographicCenter?.[0] ?? first.center[0]]
+  );
+  const secondCenterInsideFirst = geoContains(
+    first.geometry,
+    [second.geographicCenter?.[1] ?? second.center[1], second.geographicCenter?.[0] ?? second.center[0]]
+  );
+  return firstCenterInsideSecond || secondCenterInsideFirst ? 0.75 : 0;
+}
+
+function significantlyOverlapsAny(region: Region, selected: Region[]): boolean {
+  return selected.some(
+    (other) =>
+      territoryOverlapScore(region, other) >= SIGNIFICANT_TERRITORY_OVERLAP
+  );
+}
 
 export function shuffle<T>(items: T[]): T[] {
   const result = [...items];
@@ -74,6 +143,132 @@ export function seededShuffle<T>(items: T[], seed: string): T[] {
     [result[index], result[swapIndex]] = [result[swapIndex], result[index]];
   }
   return result;
+}
+
+export function createCenterMixRounds(
+  regions: Region[],
+  seed?: string
+): Region[] {
+  const stableSeededOrder = (items: Region[], suffix: string) => {
+    const rank = (region: Region) => {
+      const value = `${seed}:${suffix}:${region.id}`;
+      let hash = 2166136261;
+      for (let index = 0; index < value.length; index += 1) {
+        hash ^= value.charCodeAt(index);
+        hash = Math.imul(hash, 16777619);
+      }
+      return hash >>> 0;
+    };
+    return [...items].sort(
+      (first, second) =>
+        rank(first) - rank(second) || first.id.localeCompare(second.id)
+    );
+  };
+  const randomize = (items: Region[], suffix: string) =>
+    seed ? stableSeededOrder(items, suffix) : shuffle(items);
+  const hasOffsetBands = regions.some(({ centerOffsetBand }) =>
+    Boolean(centerOffsetBand)
+  );
+  let farRegions = regions.filter(
+    ({ centerOffsetBand }) => centerOffsetBand === "far"
+  );
+  let nearRegions = regions.filter(
+    ({ centerOffsetBand }) => centerOffsetBand === "near"
+  );
+  if (regions.length < ROUND_COUNT) {
+    return randomize(regions, "unbanded").slice(0, ROUND_COUNT);
+  }
+  if (!hasOffsetBands || farRegions.length < 3 || nearRegions.length < 1) {
+    const ranked = [...regions].sort(
+      (first, second) =>
+        (first.populationCenterOffsetRatio ?? 0) -
+        (second.populationCenterOffsetRatio ?? 0)
+    );
+    nearRegions = ranked.slice(0, 1);
+    farRegions = ranked.slice(-3);
+  }
+
+  const chooseLowOverlap = (
+    candidates: Region[],
+    count: number,
+    alreadySelected: Region[],
+    suffix: string
+  ) => {
+    const selectedIds = new Set(alreadySelected.map(({ id }) => id));
+    const ordered = randomize(
+      candidates.filter(({ id }) => !selectedIds.has(id)),
+      suffix
+    );
+    const chosen: Region[] = [];
+
+    for (const candidate of ordered) {
+      if (!significantlyOverlapsAny(candidate, [...alreadySelected, ...chosen])) {
+        chosen.push(candidate);
+        if (chosen.length === count) return chosen;
+      }
+    }
+
+    const chosenIds = new Set(chosen.map(({ id }) => id));
+    const fallback = ordered
+      .filter(({ id }) => !chosenIds.has(id))
+      .map((candidate, order) => ({
+        candidate,
+        order,
+        overlap: [...alreadySelected, ...chosen].reduce(
+          (total, selected) => total + territoryOverlapScore(candidate, selected),
+          0
+        )
+      }))
+      .sort(
+        (first, second) =>
+          first.overlap - second.overlap || first.order - second.order
+      );
+
+    chosen.push(
+      ...fallback.slice(0, count - chosen.length).map(({ candidate }) => candidate)
+    );
+    return chosen;
+  };
+
+  if (seed) {
+    const selectedFar = chooseLowOverlap(farRegions, 3, [], "far");
+    const selectedNear = chooseLowOverlap(
+      nearRegions,
+      1,
+      selectedFar,
+      "near"
+    );
+    const selected = [...selectedFar, ...selectedNear];
+    const finalRegion = chooseLowOverlap(regions, 1, selected, "final")[0];
+    return randomize([...selected, finalRegion], "order");
+  }
+
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const candidateRounds = randomize(regions, `attempt-${attempt}`).slice(
+      0,
+      ROUND_COUNT
+    );
+    const farRegionCount = candidateRounds.filter(
+      ({ centerOffsetBand }) => centerOffsetBand === "far"
+    ).length;
+    const hasNearRegion = candidateRounds.some(
+      ({ centerOffsetBand }) => centerOffsetBand === "near"
+    );
+
+    if (farRegionCount >= 3 && hasNearRegion) return candidateRounds;
+  }
+
+  const guaranteedRegions = [
+    ...randomize(farRegions, "far").slice(0, 3),
+    ...randomize(nearRegions, "near").slice(0, 1)
+  ];
+  const guaranteedIds = new Set(guaranteedRegions.map(({ id }) => id));
+  const finalRegion = randomize(
+    regions.filter(({ id }) => !guaranteedIds.has(id)),
+    "final"
+  )[0];
+
+  return randomize([...guaranteedRegions, finalRegion], "order");
 }
 
 export function getDistanceKm(
