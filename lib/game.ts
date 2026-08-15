@@ -18,12 +18,15 @@ export type Region = {
   resolutionMeters: number;
   boundaryType?: "country" | "countries" | "subnational";
   memberCount?: number;
+  componentIds?: string[];
+  countryIds?: string[];
   memberBoundaryIds?: string[];
   geographicCenter?: [number, number];
   populationCenterOffsetKm?: number;
   populationCenterOffsetRatio?: number;
   centerOffsetBand?: "near" | "middle" | "far";
   areas?: string[];
+  territoryCells?: number[];
   geometry: RegionGeometry;
 };
 
@@ -55,6 +58,7 @@ function regionComponentFamily(region: Region): RegionComponentFamily {
 }
 
 function regionComponentIds(region: Region): string[] {
+  if (region.componentIds?.length) return region.componentIds;
   const family = regionComponentFamily(region);
   if (family === "countries" || family === "states") {
     return region.code.split("-").filter(Boolean);
@@ -65,7 +69,7 @@ function regionComponentIds(region: Region): string[] {
   return [region.code];
 }
 
-function sharedFraction(first: string[], second: string[]): number {
+function sharedFraction<T extends string | number>(first: T[], second: T[]): number {
   if (first.length === 0 || second.length === 0) return 0;
   const secondIds = new Set(second);
   const sharedCount = new Set(first.filter((id) => secondIds.has(id))).size;
@@ -73,6 +77,10 @@ function sharedFraction(first: string[], second: string[]): number {
 }
 
 export function territoryOverlapScore(first: Region, second: Region): number {
+  if (first.territoryCells?.length && second.territoryCells?.length) {
+    return sharedFraction(first.territoryCells, second.territoryCells);
+  }
+
   const firstFamily = regionComponentFamily(first);
   const secondFamily = regionComponentFamily(second);
 
@@ -89,8 +97,8 @@ export function territoryOverlapScore(first: Region, second: Region): number {
     const countryRegion = firstFamily === "countries" ? first : second;
     const subnationalRegion = firstFamily === "countries" ? second : first;
     return sharedFraction(
-      countryRegion.memberBoundaryIds ?? [],
-      subnationalRegion.memberBoundaryIds ?? []
+      countryRegion.countryIds ?? countryRegion.memberBoundaryIds ?? [],
+      subnationalRegion.countryIds ?? subnationalRegion.memberBoundaryIds ?? []
     );
   }
 
@@ -147,7 +155,8 @@ export function seededShuffle<T>(items: T[], seed: string): T[] {
 
 export function createCenterMixRounds(
   regions: Region[],
-  seed?: string
+  seed?: string,
+  avoidRegions: Region[] = []
 ): Region[] {
   const stableSeededOrder = (items: Region[], suffix: string) => {
     const rank = (region: Region) => {
@@ -231,15 +240,39 @@ export function createCenterMixRounds(
   };
 
   if (seed) {
-    const selectedFar = chooseLowOverlap(farRegions, 3, [], "far");
+    const crossDayEligibleRegions = regions.filter(
+      (region) => !significantlyOverlapsAny(region, avoidRegions)
+    );
+    const eligibleFarRegions = farRegions.filter((region) =>
+      crossDayEligibleRegions.includes(region)
+    );
+    const eligibleNearRegions = nearRegions.filter((region) =>
+      crossDayEligibleRegions.includes(region)
+    );
+    if (
+      crossDayEligibleRegions.length < ROUND_COUNT ||
+      eligibleFarRegions.length < 3 ||
+      eligibleNearRegions.length < 1
+    ) {
+      throw new Error(
+        "Not enough regions remain after excluding overlap with the previous daily challenge."
+      );
+    }
+
+    const selectedFar = chooseLowOverlap(eligibleFarRegions, 3, [], "far");
     const selectedNear = chooseLowOverlap(
-      nearRegions,
+      eligibleNearRegions,
       1,
       selectedFar,
       "near"
     );
     const selected = [...selectedFar, ...selectedNear];
-    const finalRegion = chooseLowOverlap(regions, 1, selected, "final")[0];
+    const finalRegion = chooseLowOverlap(
+      crossDayEligibleRegions,
+      1,
+      selected,
+      "final"
+    )[0];
     return randomize([...selected, finalRegion], "order");
   }
 

@@ -6,6 +6,7 @@ import {
   easternDateKey,
   findDailyChallenge,
   findDailyCompletion,
+  shiftDateKey,
 } from "@/lib/daily-server";
 
 export const runtime = "nodejs";
@@ -17,7 +18,10 @@ export async function POST(request: NextRequest) {
       configured: false,
       available: true,
       date,
-      regionIds: calculateDailyRegionIds(date),
+      regionIds: calculateDailyRegionIds(
+        date,
+        calculateDailyRegionIds(shiftDateKey(date, -1))
+      ),
       completed: false,
       results: null,
       totalScore: null

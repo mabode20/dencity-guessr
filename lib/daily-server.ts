@@ -3,6 +3,7 @@ import "server-only";
 import { createHmac } from "node:crypto";
 import type { NextRequest } from "next/server";
 import borderGameData from "@/data/border-game-data.json";
+import retiredBorderRegions from "@/data/retired-border-regions.json";
 import { createCenterMixRounds, type Region } from "@/lib/game";
 
 export type DailyCompletion = {
@@ -21,7 +22,14 @@ const minimumRegionAreaKm2 = 100_000;
 const playableRegions = (borderGameData.regions as Region[]).filter(
   ({ areaKm2 }) => areaKm2 >= minimumRegionAreaKm2
 );
-const dailySelectionVersion = "overlap-v1";
+const regionsById = new Map(
+  [
+    ...playableRegions,
+    ...(retiredBorderRegions.regions as Region[])
+  ].map((region) => [region.id, region])
+);
+const dailySelectionVersion = "seven-day-equal-area-overlap-v4";
+const dailyChallengeLookbackDays = 7;
 
 export function dailyStorageConfigured(): boolean {
   return Boolean(
@@ -45,8 +53,12 @@ export function easternDateKey(date = new Date()): string {
 }
 
 export function nextEasternDateKey(date = new Date()): string {
-  const [year, month, day] = easternDateKey(date).split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day + 1, 12))
+  return shiftDateKey(easternDateKey(date), 1);
+}
+
+export function shiftDateKey(dateKey: string, days: number): string {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days, 12))
     .toISOString()
     .slice(0, 10);
 }
@@ -103,8 +115,19 @@ function challengeTableUrl(query = ""): string {
   return `${requiredEnvironment("SUPABASE_URL")}/rest/v1/daily_challenges${query}`;
 }
 
-export function calculateDailyRegionIds(date: string): string[] {
-  return createCenterMixRounds(playableRegions, `daily:${date}`).map(
+export function calculateDailyRegionIds(
+  date: string,
+  avoidRegionIds: string[] = []
+): string[] {
+  const avoidRegions = avoidRegionIds.flatMap((id) => {
+    const region = regionsById.get(id);
+    return region ? [region] : [];
+  });
+  return createCenterMixRounds(
+    playableRegions,
+    `daily:${date}`,
+    avoidRegions
+  ).map(
     ({ id }) => id
   );
 }
@@ -134,7 +157,19 @@ export async function createDailyChallengeIfMissing(
   const existing = await findDailyChallenge(date);
   if (existing) return existing;
 
-  const regionIds = calculateDailyRegionIds(date);
+  const previousDates = Array.from(
+    { length: dailyChallengeLookbackDays },
+    (_, index) => shiftDateKey(date, -(index + 1))
+  );
+  const previousChallenges = await Promise.all(
+    previousDates.map((previousDate) => findDailyChallenge(previousDate))
+  );
+  const previousRegionIds = [
+    ...new Set(
+      previousChallenges.flatMap((challenge) => challenge?.region_ids ?? [])
+    )
+  ];
+  const regionIds = calculateDailyRegionIds(date, previousRegionIds);
   if (regionIds.length !== 5 || new Set(regionIds).size !== 5) {
     throw new Error("Daily challenge generation did not produce five unique regions.");
   }

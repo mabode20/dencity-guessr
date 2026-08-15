@@ -3,15 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "node --max-old-space-size=4096 node_modules/next/dist/bin/next dev",
+    "build": "node --max-old-space-size=4096 node_modules/next/dist/bin/next build",
     "start": "next start",
-    "generate:borders": "node scripts/generate-border-game-data.mjs && node scripts/filter-transoceanic-regions.mjs",
-    "generate:borders:append": "node scripts/append-border-regions.mjs && node scripts/generate-region-cities.mjs",
-    "filter:regions": "node scripts/filter-transoceanic-regions.mjs",
+    "generate:borders": "node scripts/generate-border-game-data.mjs && node scripts/filter-transoceanic-regions.mjs && node scripts/generate-region-overlap-cells.mjs && node scripts/audit-region-overlap.mjs",
+    "generate:borders:append": "node scripts/append-border-regions.mjs && node scripts/generate-region-overlap-cells.mjs && node scripts/audit-region-overlap.mjs && node scripts/generate-region-cities.mjs",
+    "generate:granular:append": "node scripts/append-granular-regions.mjs && node scripts/generate-region-overlap-cells.mjs && node scripts/audit-region-overlap.mjs && node scripts/generate-region-cities.mjs",
+    "generate:overlap-cells": "node scripts/generate-region-overlap-cells.mjs",
+    "audit:region-overlap": "node scripts/audit-region-overlap.mjs",
+    "retire:recommended-overlap:dry-run": "node scripts/retire-recommended-overlap-regions.mjs",
+    "retire:recommended-overlap": "node scripts/retire-recommended-overlap-regions.mjs --apply && node scripts/audit-region-overlap.mjs",
+    "filter:regions": "node scripts/filter-transoceanic-regions.mjs && node scripts/generate-region-overlap-cells.mjs && node scripts/audit-region-overlap.mjs",
     "generate:population-tiles": "node scripts/generate-population-tiles.mjs",
     "generate:city-labels": "node scripts/generate-region-cities.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc --noEmit"
   },
   "dependencies": {
     "d3-geo": "^3.1.1",

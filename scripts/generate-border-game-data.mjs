@@ -55,7 +55,9 @@ const appendRegionCount = Number(process.env.BORDER_APPEND_COUNT ?? 0);
 const regionCount = Number(process.env.BORDER_REGION_COUNT ?? 500);
 const requestedRegionCount = appendRegionCount || regionCount;
 const appendMode = appendRegionCount > 0;
+const granularOnly = process.env.BORDER_GRANULAR_ONLY === "1";
 const minimumRegionAreaKm2 = 100_000;
+const maximumGranularRegionAreaKm2 = 10_000_000;
 const randomSeed =
   process.env.BORDER_REGION_SEED ?? "dencity-drop-borders-2020-v2";
 const fullResolutionComponentKeys = new Set(
@@ -173,7 +175,9 @@ async function loadAdmin1Boundaries() {
         return null;
       }
       const area =
-        metadata.region === "Americas"
+        countryId === "RUS"
+          ? "asia"
+          : metadata.region === "Americas"
           ? metadata.subregion === "South America"
             ? "south-america"
             : "north-america"
@@ -552,37 +556,47 @@ async function populateComponentStats(
   pixelSize,
   width,
   height,
-  cache
+  cache,
+  concurrency = 1
 ) {
-  for (const [index, component] of components.entries()) {
-    let stats = cache[component.key];
-    const forceFullResolution = fullResolutionComponentKeys.has(
-      component.key
+  for (let offset = 0; offset < components.length; offset += concurrency) {
+    const batch = components.slice(offset, offset + concurrency);
+    const results = await Promise.all(
+      batch.map(async (component) => {
+        let stats = cache[component.key];
+        const forceFullResolution = fullResolutionComponentKeys.has(
+          component.key
+        );
+        if (!stats || forceFullResolution) {
+          stats = await calculatePopulationStats(
+            image,
+            pool,
+            component.geometry,
+            rasterBounds,
+            pixelSize,
+            width,
+            height,
+            forceFullResolution
+          );
+        }
+        return { component, stats };
+      })
     );
 
-    if (!stats || forceFullResolution) {
-      stats = await calculatePopulationStats(
-        image,
-        pool,
-        component.geometry,
-        rasterBounds,
-        pixelSize,
-        width,
-        height,
-        forceFullResolution
-      );
-      if (stats) {
+    let cacheChanged = false;
+    results.forEach(({ component, stats }, batchIndex) => {
+      component.stats = stats;
+      if (stats && cache[component.key] !== stats) {
         cache[component.key] = stats;
-        saveCache(cache);
+        cacheChanged = true;
       }
-    }
-
-    component.stats = stats;
-    console.log(
-      `[components ${index + 1}/${components.length}] ${component.name}${
-        stats ? "" : " (no population)"
-      }`
-    );
+      console.log(
+        `[components ${offset + batchIndex + 1}/${components.length}] ${component.name}${
+          stats ? "" : " (no population)"
+        }`
+      );
+    });
+    if (cacheChanged) saveCache(cache);
   }
 }
 
@@ -800,6 +814,12 @@ function createRegion({
     name,
     boundaryType,
     memberCount: components.length,
+    componentIds: components.map(({ id }) => id),
+    countryIds: [
+      ...new Set(
+        components.map(({ numericId }) => numericId).filter(Boolean)
+      )
+    ],
     memberBoundaryIds,
     areas: ["whole-world", ...areas],
     center: populationCenter,
@@ -830,16 +850,30 @@ async function main() {
     : null;
   const existingRegions = existingData?.regions ?? [];
   const existingSignatures = new Set(existingRegions.map(regionSignature));
-  const desiredCountryCount = Math.round(requestedRegionCount * (406 / 500));
-  const desiredStateCount = Math.round(requestedRegionCount * (80 / 500));
+  const desiredCountryCount = granularOnly
+    ? 0
+    : Math.round(requestedRegionCount * (406 / 500));
+  const desiredStateCount = granularOnly
+    ? 0
+    : Math.round(requestedRegionCount * (80 / 500));
   const desiredAdminCount =
     requestedRegionCount - desiredCountryCount - desiredStateCount;
-  const countryCandidateCount =
-    desiredCountryCount + Math.max(60, Math.ceil(desiredCountryCount * 0.18));
-  const stateCandidateCount =
-    desiredStateCount + Math.max(24, Math.ceil(desiredStateCount * 0.25));
+  const countryCandidateCount = desiredCountryCount
+    ? desiredCountryCount + Math.max(60, Math.ceil(desiredCountryCount * 0.18))
+    : 0;
+  const stateCandidateCount = desiredStateCount
+    ? desiredStateCount + Math.max(24, Math.ceil(desiredStateCount * 0.25))
+    : 0;
   const admin1 = await loadAdmin1Boundaries();
-  const adminTargets = new Map([
+  const granularAreaWeights = new Map([
+    ["north-america", 0.15],
+    ["south-america", 0.14],
+    ["europe", 0.15],
+    ["africa", 0.18],
+    ["asia", 0.28],
+    ["oceania", 0.1]
+  ]);
+  const normalAdminTargets = new Map([
     ["north-america", 2],
     ["south-america", 2],
     ["europe", 1],
@@ -847,6 +881,23 @@ async function main() {
     ["asia", 2],
     ["oceania", 5]
   ]);
+  const adminTargets = granularOnly
+    ? new Map(
+        [...granularAreaWeights].map(([area, weight], index, entries) => [
+          area,
+          index === entries.length - 1
+            ? 0
+            : Math.floor(desiredAdminCount * weight)
+        ])
+      )
+    : normalAdminTargets;
+  if (granularOnly) {
+    adminTargets.set(
+      "oceania",
+      desiredAdminCount -
+        [...adminTargets.values()].reduce((total, count) => total + count, 0)
+    );
+  }
   const adminCandidateGroups = [...adminTargets].flatMap(([area, target]) =>
     createCandidateConnectedGroups({
       components: admin1.components.filter(({ countryId }) =>
@@ -854,9 +905,15 @@ async function main() {
       ),
       componentByIndex: admin1.componentByIndex,
       adjacency: admin1.adjacency,
-      count: Math.max(12, target + 10),
+      count: granularOnly
+        ? Math.ceil(target * 1.9) + 30
+        : Math.max(12, target + 10),
       minimumSize: 2,
-      maximumSize: 6,
+      maximumSize: granularOnly
+        ? area === "europe"
+          ? 14
+          : 10
+        : 6,
       random,
       allowedArea: area
     }).map((components) => ({ area, components, topology: admin1.topology }))
@@ -898,36 +955,66 @@ async function main() {
   }
 
   try {
-    await populateComponentStats(
-      countryComponents,
-      image,
-      pool,
-      rasterBounds,
-      pixelSize,
-      width,
-      height,
-      cache
-    );
-    await populateComponentStats(
-      stateComponents,
-      image,
-      pool,
-      rasterBounds,
-      pixelSize,
-      width,
-      height,
-      cache
-    );
-    await populateGroupStats(
-      adminCandidateGroups,
-      image,
-      pool,
-      rasterBounds,
-      pixelSize,
-      width,
-      height,
-      cache
-    );
+    if (granularOnly) {
+      const granularComponents = [
+        ...new Map(
+          adminCandidateGroups
+            .flatMap(({ components }) => components)
+            .map((component) => [component.id, component])
+        ).values()
+      ];
+      await populateComponentStats(
+        granularComponents,
+        image,
+        pool,
+        rasterBounds,
+        pixelSize,
+        width,
+        height,
+        cache,
+        4
+      );
+      adminCandidateGroups.forEach((group) => {
+        group.geometry = merge(
+          group.topology,
+          group.components.map(({ topologyGeometry }) => topologyGeometry)
+        );
+        group.stats = group.components.every(({ stats }) => stats)
+          ? combineStats(group.components)
+          : null;
+      });
+    } else {
+      await populateComponentStats(
+        countryComponents,
+        image,
+        pool,
+        rasterBounds,
+        pixelSize,
+        width,
+        height,
+        cache
+      );
+      await populateComponentStats(
+        stateComponents,
+        image,
+        pool,
+        rasterBounds,
+        pixelSize,
+        width,
+        height,
+        cache
+      );
+      await populateGroupStats(
+        adminCandidateGroups,
+        image,
+        pool,
+        rasterBounds,
+        pixelSize,
+        width,
+        height,
+        cache
+      );
+    }
   } finally {
     await pool.destroy();
     await tiff.close();
@@ -941,7 +1028,7 @@ async function main() {
   );
   const countryGroupCount = desiredCountryCount;
   const stateGroupCount = desiredStateCount;
-  const countryGroupCandidates = createConnectedGroups({
+  const countryGroupCandidates = countryCandidateCount > 0 ? createConnectedGroups({
     components: playableCountries,
     componentByIndex: countryComponentByIndex,
     adjacency: countryNeighbors,
@@ -949,8 +1036,8 @@ async function main() {
     minimumSize: 2,
     maximumSize: 7,
     random
-  });
-  const stateGroupCandidates = createConnectedGroups({
+  }) : [];
+  const stateGroupCandidates = stateCandidateCount > 0 ? createConnectedGroups({
     components: stateComponents,
     componentByIndex: stateComponentByIndex,
     adjacency: stateNeighbors,
@@ -958,7 +1045,7 @@ async function main() {
     minimumSize: 2,
     maximumSize: 8,
     random
-  });
+  }) : [];
   const countryGroups = countryGroupCandidates
     .filter(
       (components) =>
@@ -985,15 +1072,31 @@ async function main() {
     const valid = adminCandidateGroups.filter(
       (candidate) =>
         candidate.area === area &&
-        candidate.stats?.includedCellCount >= minimumRegionAreaKm2
+        candidate.stats?.includedCellCount >= minimumRegionAreaKm2 &&
+        (!granularOnly ||
+          candidate.stats.includedCellCount <= maximumGranularRegionAreaKm2)
     );
-    if (valid.length < target) {
+    if (!granularOnly && valid.length < target) {
       throw new Error(
         `Only ${valid.length}/${target} Admin-1 groups for ${area} meet the ${minimumRegionAreaKm2.toLocaleString()} km² minimum.`
       );
     }
+    if (granularOnly) {
+      console.log(
+        `${area}: ${valid.length} valid granular candidates (diversity target ${target}).`
+      );
+    }
     return valid;
   });
+  if (granularOnly) {
+    for (let index = adminGroups.length - 1; index > 0; index -= 1) {
+      const swapIndex = Math.floor(random() * (index + 1));
+      [adminGroups[index], adminGroups[swapIndex]] = [
+        adminGroups[swapIndex],
+        adminGroups[index]
+      ];
+    }
+  }
   const candidateRegions = [
     ...countryGroups.map((components, index) =>
       createRegion({
@@ -1147,6 +1250,16 @@ async function main() {
       `Generated a region below the ${minimumRegionAreaKm2.toLocaleString()} km² minimum.`
     );
   }
+  if (
+    granularOnly &&
+    generatedRegions.some(
+      ({ areaKm2 }) => areaKm2 > maximumGranularRegionAreaKm2
+    )
+  ) {
+    throw new Error(
+      `Generated a granular region above the ${maximumGranularRegionAreaKm2.toLocaleString()} km² maximum.`
+    );
+  }
 
   const generatedMetadata = {
       source: "GHS-POP R2023A",
@@ -1174,6 +1287,7 @@ async function main() {
             {
               seed: randomSeed,
               regionCount: generatedRegions.length,
+              mode: granularOnly ? "admin1-granular" : "mixed-borders",
               appendedAt: new Date().toISOString()
             }
           ]

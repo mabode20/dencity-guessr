@@ -41,6 +41,12 @@ UTC equivalents of 11:55 p.m. Eastern, checks the actual Eastern clock, and
 creates the following day's five-region lock. Player requests only read this
 row; they never generate or replace it.
 
+Each newly prepared challenge excludes any region whose equal-area territory
+cells overlap significantly with a region in any of the previous seven stored
+challenges.
+It then minimizes overlap among its own five rounds while retaining at least
+three far-offset regions and one near-offset region.
+
 Generate a separate scheduler secret and add it to both `.env.local` and the
 Netlify site's environment variables as `DAILY_SCHEDULER_SECRET`:
 
@@ -68,14 +74,39 @@ site's environment-variable settings. The challenge date is calculated in
 
 ## Data methodology
 
-The game contains 468 playable border regions, each covering at least
-100,000 km². There are no single-country or single-state rounds. The catalogue
+The active game catalog contains 919 playable border regions, each covering at
+least 100,000 km². Another 849 retired regions remain available only for stored
+daily challenges and completed-round recaps. There are no single-country or
+single-state rounds. The catalogue
 supports Whole World, USA, North America, South America, Europe, Africa, Asia,
 and Oceania filters; Antarctica is omitted. Shared TopoJSON arcs are merged so
 combined regions retain only their exterior perimeter, and enclosed areas are
 included rather than exported as confusing holes. Players may guess anywhere
 on the globe because a population-weighted center can fall over water or
 outside an island region.
+
+Territory overlap is measured with a fixed 100 km equal-area grid in the World
+Mollweide projection. Each region stores the grid cells whose centers fall
+inside its boundary. Two regions' overlap score is their shared cell count
+divided by the smaller region's cell count; a score of 35% or more is treated
+as significant. This weights shared land by area rather than treating Russia
+and a small country as equivalent members. Rebuild these cells independently
+with `npm run generate:overlap-cells`; all region-generation commands run the
+same step automatically.
+
+Run `npm run audit:region-overlap` to rebuild the catalog overlap report. The
+audit flags pairs with at least 60% containment, classifies near-duplicates at
+80% containment plus 60% Jaccard similarity, groups them into connected
+clusters, and produces a non-destructive keep/retire recommendation. Manually
+approved regions are always recommended to keep. The local `/review-regions`
+page can filter to this retirement queue; actual rejection still uses the
+daily-challenge lock and moves the region into the retired catalog.
+
+`npm run retire:recommended-overlap:dry-run` prints the current retirement set
+without changing files. `npm run retire:recommended-overlap` applies that exact
+set, moves it to the retired catalog, and rebuilds the overlap audit. Retired
+regions and their city labels remain bundled so an already stored daily
+challenge cannot be changed or broken by catalog cleanup.
 
 A fast post-generation filter removes regions containing multiple substantial
 land clusters separated by more than 600 km of open water. This prevents
@@ -109,6 +140,19 @@ npm run generate:borders
 
 Worldwide state/province generation also requires Natural Earth's 10m Admin-1
 shapefile extracted to `data/raw/NaturalEarth_Admin1/`.
+
+To append 800 granular state/province groups without replacing the existing
+catalogue, run:
+
+```bash
+npm run generate:granular:append
+```
+
+This mode builds connected groups of two or more Admin-1 subdivisions, permits
+groups to cross land borders, enforces the same transoceanic filter and
+100,000 km² minimum, and caps each granular region at 10,000,000 km². It caches
+the expensive per-subdivision GHS-POP calculations locally, then combines those
+statistics for candidate groups and rebuilds the city-label index.
 
 Population reveal overlays are generated once as shared lossless raster tiles,
 not separately for every playable region. Each colored source pixel retains the

@@ -22,6 +22,11 @@ const ucdbPath =
     "GHS_UCDB_THEME_GHSL_GLOBE_R2024A.gpkg"
   );
 const regionsPath = path.join(rootDirectory, "data", "border-game-data.json");
+const retiredRegionsPath = path.join(
+  rootDirectory,
+  "data",
+  "retired-border-regions.json"
+);
 const manifestPath = path.join(
   rootDirectory,
   "public",
@@ -47,7 +52,19 @@ function main() {
   requiredFile(regionsPath, "Border region catalogue");
   requiredFile(manifestPath, "Population tile manifest");
 
-  const { regions } = JSON.parse(fs.readFileSync(regionsPath, "utf8"));
+  const { regions: activeRegions } = JSON.parse(
+    fs.readFileSync(regionsPath, "utf8")
+  );
+  const retiredRegions = fs.existsSync(retiredRegionsPath)
+    ? JSON.parse(fs.readFileSync(retiredRegionsPath, "utf8")).regions ?? []
+    : [];
+  const regions = [
+    ...activeRegions,
+    ...retiredRegions.filter(
+      (retiredRegion) =>
+        !activeRegions.some(({ id }) => id === retiredRegion.id)
+    )
+  ];
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const urbanCentres = loadUrbanCentres(ucdbPath, manifest);
   const fallbackCities = loadGeoNamesFallbackCities(citiesPath, manifest);

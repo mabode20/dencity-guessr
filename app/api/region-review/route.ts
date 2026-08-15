@@ -5,7 +5,8 @@ import borderGameData from "@/data/border-game-data.json";
 import {
   dailyStorageConfigured,
   easternDateKey,
-  findDailyChallenge
+  findDailyChallenge,
+  nextEasternDateKey
 } from "@/lib/daily-server";
 import { createCenterMixRounds, type Region } from "@/lib/game";
 
@@ -16,11 +17,10 @@ const rootDirectory = process.cwd();
 const regionsPath = path.join(rootDirectory, "data", "border-game-data.json");
 const reviewPath = path.join(rootDirectory, "data", "region-review-status.json");
 const retiredPath = path.join(rootDirectory, "data", "retired-border-regions.json");
-const citiesPath = path.join(
+const overlapReportPath = path.join(
   rootDirectory,
-  "public",
-  "population-tiles",
-  "region-cities.json"
+  "data",
+  "region-overlap-report.json"
 );
 
 type ReviewState = {
@@ -31,6 +31,27 @@ type ReviewState = {
     name: string;
     rejectedAt: string;
   }>;
+};
+
+type OverlapConflict = {
+  otherRegionId: string;
+  containment: number;
+  jaccard: number;
+  classification: "near-duplicate" | "containment" | "review";
+  recommendation: "keep" | "retire" | "manual-review";
+};
+
+type OverlapReport = {
+  metadata: Record<string, unknown>;
+  clusterIdByRegionId: Record<string, string>;
+  recommendationsByRegionId: Record<string, {
+    action: "keep" | "retire";
+    reason: string;
+    comparedToRegionId: string | null;
+    containment: number | null;
+    jaccard: number | null;
+  }>;
+  conflictsByRegionId: Record<string, OverlapConflict[]>;
 };
 
 function localOnlyResponse() {
@@ -50,30 +71,86 @@ function writeJsonAtomically(filePath: string, value: unknown) {
   fs.renameSync(temporaryPath, filePath);
 }
 
-async function currentDailyRegionIds(regions: Region[]) {
-  const date = easternDateKey();
+async function lockedDailyRegions(regions: Region[]) {
+  const currentDate = easternDateKey();
   if (dailyStorageConfigured()) {
-    const challenge = await findDailyChallenge(date);
-    if (!challenge) {
-      throw new Error(`The ${date} daily challenge has not been prepared.`);
-    }
-    return { date, ids: challenge.region_ids };
+    const nextDate = nextEasternDateKey();
+    const challenges = await Promise.all([
+      findDailyChallenge(currentDate),
+      findDailyChallenge(nextDate)
+    ]);
+    const protectedDatesByRegionId: Record<string, string[]> = {};
+    challenges.forEach((challenge) => {
+      challenge?.region_ids.forEach((regionId) => {
+        protectedDatesByRegionId[regionId] = [
+          ...(protectedDatesByRegionId[regionId] ?? []),
+          challenge.challenge_date
+        ];
+      });
+    });
+    return protectedDatesByRegionId;
   }
-  return {
-    date,
-    ids: createCenterMixRounds(regions, `daily:${date}`).map(({ id }) => id)
-  };
+  return Object.fromEntries(
+    createCenterMixRounds(regions, `daily:${currentDate}`).map(({ id }) => [
+      id,
+      [currentDate]
+    ])
+  );
 }
 
 async function reviewPayload() {
   const data = readJson<typeof borderGameData>(regionsPath);
   const review = readJson<ReviewState>(reviewPath);
-  const daily = await currentDailyRegionIds(data.regions as Region[]);
+  const activeIds = new Set(data.regions.map(({ id }) => id));
+  const overlapReport = fs.existsSync(overlapReportPath)
+    ? readJson<OverlapReport>(overlapReportPath)
+    : null;
+  const protectedDatesByRegionId = await lockedDailyRegions(
+    data.regions as Region[]
+  );
   return {
     regions: data.regions,
     approvedRegionIds: Object.keys(review.approved),
-    currentDailyRegionIds: daily.ids,
-    currentDailyDate: daily.date
+    protectedDatesByRegionId,
+    overlapReport: overlapReport
+      ? {
+          metadata: overlapReport.metadata,
+          clusterIdByRegionId: Object.fromEntries(
+            Object.entries(overlapReport.clusterIdByRegionId).filter(([id]) =>
+              activeIds.has(id)
+            )
+          ),
+          recommendationsByRegionId: Object.fromEntries(
+            Object.entries(overlapReport.recommendationsByRegionId).filter(
+              ([id]) => activeIds.has(id)
+            )
+          ),
+          conflictCountByRegionId: Object.fromEntries(
+            Object.entries(overlapReport.conflictsByRegionId).flatMap(
+              ([id, conflicts]) =>
+                activeIds.has(id)
+                  ? [[
+                      id,
+                      conflicts.filter(({ otherRegionId }) =>
+                        activeIds.has(otherRegionId)
+                      ).length
+                    ]]
+                  : []
+            )
+          ),
+          conflictsByRegionId: Object.fromEntries(
+            Object.entries(overlapReport.conflictsByRegionId).flatMap(
+              ([id, conflicts]) => {
+                if (!activeIds.has(id)) return [];
+                const activeConflicts = conflicts
+                  .filter(({ otherRegionId }) => activeIds.has(otherRegionId))
+                  .slice(0, 12);
+                return activeConflicts.length ? [[id, activeConflicts]] : [];
+              }
+            )
+          )
+        }
+      : null
   };
 }
 
@@ -116,11 +193,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, decision: "approve" });
   }
 
-  const daily = await currentDailyRegionIds(regions);
-  if (daily.ids.includes(region.id)) {
+  const protectedDatesByRegionId = await lockedDailyRegions(regions);
+  const protectedDates = protectedDatesByRegionId[region.id] ?? [];
+  if (protectedDates.length > 0) {
     return NextResponse.json(
       {
-        error: `This region is one of the five rounds in the ${daily.date} daily challenge and cannot be rejected today.`
+        error: `This region is locked for the ${protectedDates.join(" and ")} daily challenge and cannot be rejected.`
       },
       { status: 409 }
     );
@@ -144,12 +222,6 @@ export async function POST(request: NextRequest) {
   writeJsonAtomically(regionsPath, data);
   writeJsonAtomically(reviewPath, review);
   writeJsonAtomically(retiredPath, retired);
-
-  if (fs.existsSync(citiesPath)) {
-    const cities = readJson<Record<string, unknown>>(citiesPath);
-    delete cities[region.id];
-    writeJsonAtomically(citiesPath, cities);
-  }
 
   return NextResponse.json({ ok: true, decision: "reject" });
 }

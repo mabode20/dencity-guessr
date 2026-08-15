@@ -16,7 +16,7 @@ import {
   type RoundResult
 } from "@/lib/game";
 
-type Screen = "landing" | "playing" | "summary";
+type Screen = "landing" | "playing" | "summary" | "recap";
 type Area =
   | "whole-world"
   | "usa"
@@ -46,6 +46,10 @@ const areaOptions: { value: Area; label: string }[] = [
 const MINIMUM_BORDER_REGION_AREA_KM2 = 100_000;
 const borderRegions = (borderGameData.regions as Region[]).filter(
   ({ areaKm2 }) => areaKm2 >= MINIMUM_BORDER_REGION_AREA_KM2
+);
+const retiredRegions = retiredBorderRegions.regions as Region[];
+const allRegionsById = new Map(
+  [...borderRegions, ...retiredRegions].map((region) => [region.id, region])
 );
 
 function easternDateKey(date = new Date()): string {
@@ -91,13 +95,8 @@ function shareEmoji(score: number): string {
 }
 
 function hydrateDailyResults(stored: StoredDailyResult[]): RoundResult[] {
-  const regionsById = new Map(
-    [...borderRegions, ...(retiredBorderRegions.regions as Region[])].map(
-      (region) => [region.id, region]
-    )
-  );
   return stored.flatMap(({ regionId, guess }) => {
-    const savedRegion = regionsById.get(regionId);
+    const savedRegion = allRegionsById.get(regionId);
     return savedRegion ? [{ region: savedRegion, guess }] : [];
   });
 }
@@ -157,10 +156,9 @@ export default function Game() {
     fixedRegionIds?: string[]
   ) {
     const eligibleRegions = regionsForArea(borderRegions, selectedArea);
-    const regionsById = new Map(eligibleRegions.map((region) => [region.id, region]));
     const nextRounds = fixedRegionIds
       ? fixedRegionIds.flatMap((id) => {
-          const fixedRegion = regionsById.get(id);
+          const fixedRegion = allRegionsById.get(id);
           return fixedRegion ? [fixedRegion] : [];
         })
       : createCenterMixRounds(eligibleRegions);
@@ -247,6 +245,19 @@ export default function Game() {
 
     setCurrentResult(guess);
     setResults((current) => [...current, { region, guess }]);
+  }
+
+  function openRoundRecap(result: RoundResult, index: number) {
+    setRoundIndex(index);
+    setSelectedPoint(result.guess.point);
+    setCurrentResult(result.guess);
+    setScreen("recap");
+  }
+
+  function returnToSummary() {
+    setSelectedPoint(null);
+    setCurrentResult(null);
+    setScreen("summary");
   }
 
   async function continueGame() {
@@ -390,7 +401,7 @@ export default function Game() {
         </div>
       </section>
 
-      {screen === "playing" && region && (
+      {(screen === "playing" || screen === "recap") && region && (
         <section className="game-screen">
           <header className="game-header">
             <button className="logo-button" onClick={goHome} aria-label="Return home">
@@ -417,17 +428,21 @@ export default function Game() {
 
           <div className="game-layout">
             <section className="prompt-card glass-panel">
-              <p className="round-title">Round {roundIndex + 1} of {ROUND_COUNT}</p>
+              <p className="round-title">
+                Round {roundIndex + 1} of {ROUND_COUNT}{screen === "recap" ? " recap" : ""}
+              </p>
               <p className="round-prompt">
-                Select the population center of the outlined region.
+                {screen === "recap"
+                  ? "Review your guess and the region's population center."
+                  : "Select the population center of the outlined region."}
               </p>
             </section>
 
             <section className="map-card glass-panel" aria-label={`Map of ${region.name}`}>
               <GameMap
-                key={region.id}
+                key={`${region.id}:${screen}`}
                 region={region}
-                nextRegion={rounds[roundIndex + 1]}
+                nextRegion={screen === "playing" ? rounds[roundIndex + 1] : undefined}
                 selectedPoint={selectedPoint}
                 result={currentResult}
                 onSelect={setSelectedPoint}
@@ -443,15 +458,24 @@ export default function Game() {
                       {MAX_ROUND_SCORE.toLocaleString()} ·{" "}
                       {formatDistance(currentResult.distanceKm)} away
                     </div>
-                    <button
-                      className="primary-button map-action-button"
-                      onClick={continueGame}
-                    >
-                      {roundIndex === ROUND_COUNT - 1
-                        ? "See final score"
-                        : "Next region"}
-                      <span aria-hidden="true">→</span>
-                    </button>
+                    {screen === "recap" ? (
+                      <button
+                        className="primary-button map-action-button"
+                        onClick={returnToSummary}
+                      >
+                        Back to summary <span aria-hidden="true">→</span>
+                      </button>
+                    ) : (
+                      <button
+                        className="primary-button map-action-button"
+                        onClick={continueGame}
+                      >
+                        {roundIndex === ROUND_COUNT - 1
+                          ? "See final score"
+                          : "Next region"}
+                        <span aria-hidden="true">→</span>
+                      </button>
+                    )}
                   </>
                 ) : (
                   <>
@@ -493,13 +517,20 @@ export default function Game() {
             <ol className="results-list">
               {results.map((result, index) => (
                 <li key={result.region.id}>
-                  <span>{index + 1}</span>
-                  <div>
-                    <strong>{formatDistance(result.guess.distanceKm)} away</strong>
-                  </div>
-                  <b className={scoreTone(result.guess.score)}>
-                    {result.guess.score.toLocaleString()}
-                  </b>
+                  <button
+                    type="button"
+                    className="summary-round-button"
+                    onClick={() => openRoundRecap(result, index)}
+                    aria-label={`Review round ${index + 1}: ${formatDistance(result.guess.distanceKm)} away, ${result.guess.score} points`}
+                  >
+                    <span>{index + 1}</span>
+                    <div>
+                      <strong>{formatDistance(result.guess.distanceKm)} away</strong>
+                    </div>
+                    <b className={scoreTone(result.guess.score)}>
+                      {result.guess.score.toLocaleString()}
+                    </b>
+                  </button>
                 </li>
               ))}
             </ol>
