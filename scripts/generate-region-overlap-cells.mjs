@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { geoContains } from "d3-geo";
 import proj4 from "proj4";
+import { loadRegionGeometry } from "./lib/region-geometry.mjs";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const rootDirectory = path.resolve(currentDirectory, "..");
@@ -62,7 +63,7 @@ function boundedIndex(value, minimum, maximum) {
 
 function territoryCells(region) {
   const result = new Set();
-  const geometry = region.geometry.geometry;
+  const geometry = loadRegionGeometry(rootDirectory, region).geometry;
 
   for (const polygon of polygonsFromGeometry(geometry)) {
     const bounds = projectedBounds(polygon);

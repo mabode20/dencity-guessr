@@ -85,6 +85,15 @@ included rather than exported as confusing holes. Players may guess anywhere
 on the globe because a population-weighted center can fall over water or
 outside an island region.
 
+The active and retired catalogs store only lightweight region metadata. Full
+GeoJSON outlines live as individual minified assets under
+`public/region-geometries/`; Netlify can compress these JSON responses in
+transit. A game selects its five region IDs first and fetches only those five
+outlines, which are cached for subsequent rounds. The local reviewer loads an
+outline only as its card approaches the viewport. Run
+`npm run split:region-geometries` after any direct data edit; the standard
+generation commands already run this finalization step automatically.
+
 Territory overlap is measured with a fixed 100 km equal-area grid in the World
 Mollweide projection. Each region stores the grid cells whose centers fall
 inside its boundary. Two regions' overlap score is their shared cell count

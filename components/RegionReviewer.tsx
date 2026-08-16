@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import GameMap from "@/components/GameMap";
 import type { Region } from "@/lib/game";
+import { hydrateRegion } from "@/lib/region-geometry-client";
 
 type ReviewFilter = "pending" | "approved" | "all";
 type OverlapScope =
@@ -126,6 +127,10 @@ function updateOverlapReport(
 function LazyReviewMap({ region }: { region: Region }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isNearViewport, setIsNearViewport] = useState(false);
+  const [hydratedRegion, setHydratedRegion] = useState<Region | null>(
+    region.geometry ? region : null
+  );
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     const container = containerRef.current;
@@ -139,12 +144,31 @@ function LazyReviewMap({ region }: { region: Region }) {
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (!isNearViewport || hydratedRegion || loadError) return;
+    let cancelled = false;
+    hydrateRegion(region)
+      .then((loadedRegion) => {
+        if (!cancelled) setHydratedRegion(loadedRegion);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setLoadError(
+            error instanceof Error ? error.message : "Unable to load map preview."
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydratedRegion, isNearViewport, loadError, region]);
+
   return (
     <div className="region-review-map" ref={containerRef}>
-      {isNearViewport ? (
+      {isNearViewport && hydratedRegion ? (
         <GameMap
-          key={region.id}
-          region={region}
+          key={hydratedRegion.id}
+          region={hydratedRegion}
           selectedPoint={null}
           result={null}
           onSelect={() => undefined}
@@ -152,7 +176,7 @@ function LazyReviewMap({ region }: { region: Region }) {
         />
       ) : (
         <div className="review-map-placeholder" aria-label={`Map preview for ${region.id}`}>
-          Map loads as you scroll
+          {loadError || (isNearViewport ? "Loading outline…" : "Map loads as you scroll")}
         </div>
       )}
     </div>

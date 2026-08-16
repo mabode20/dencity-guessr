@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import GameMap from "@/components/GameMap";
 import borderGameData from "@/data/border-game-data.json";
 import retiredBorderRegions from "@/data/retired-border-regions.json";
+import { hydrateRegions } from "@/lib/region-geometry-client";
 import {
   formatDistance,
   createCenterMixRounds,
@@ -31,6 +32,7 @@ type StoredDailyResult = {
   regionId: string;
   guess: Guess;
 };
+type SavedDailyResult = StoredDailyResult | RoundResult;
 
 const areaOptions: { value: Area; label: string }[] = [
   { value: "whole-world", label: "Whole World" },
@@ -94,11 +96,21 @@ function shareEmoji(score: number): string {
   return "😞";
 }
 
-function hydrateDailyResults(stored: StoredDailyResult[]): RoundResult[] {
-  return stored.flatMap(({ regionId, guess }) => {
+async function hydrateDailyResults(stored: SavedDailyResult[]): Promise<RoundResult[]> {
+  const availableResults = stored.flatMap((storedResult) => {
+    const regionId =
+      "regionId" in storedResult ? storedResult.regionId : storedResult.region.id;
+    const { guess } = storedResult;
     const savedRegion = allRegionsById.get(regionId);
     return savedRegion ? [{ region: savedRegion, guess }] : [];
   });
+  const hydratedRegions = await hydrateRegions(
+    availableResults.map(({ region }) => region)
+  );
+  return availableResults.map((result, index) => ({
+    ...result,
+    region: hydratedRegions[index]
+  }));
 }
 
 export default function Game() {
@@ -115,6 +127,7 @@ export default function Game() {
   const [sessionType, setSessionType] = useState<SessionType>("standard");
   const [dailyComplete, setDailyComplete] = useState(false);
   const [dailyLoading, setDailyLoading] = useState(false);
+  const [sessionLoading, setSessionLoading] = useState(false);
   const [dailyError, setDailyError] = useState("");
   const [shareStatus, setShareStatus] = useState("");
   const dailyDate = easternDateKey();
@@ -150,51 +163,64 @@ export default function Game() {
     );
   }
 
-  function beginSession(
+  async function beginSession(
     nextSessionType: SessionType,
     selectedArea = area,
     fixedRegionIds?: string[]
   ) {
     const eligibleRegions = regionsForArea(borderRegions, selectedArea);
-    const nextRounds = fixedRegionIds
+    const selectedRegions = fixedRegionIds
       ? fixedRegionIds.flatMap((id) => {
           const fixedRegion = allRegionsById.get(id);
           return fixedRegion ? [fixedRegion] : [];
         })
       : createCenterMixRounds(eligibleRegions);
 
-    if (nextRounds.length < ROUND_COUNT) {
+    if (selectedRegions.length < ROUND_COUNT) {
       if (nextSessionType === "daily") {
         setDailyError("Today's daily challenge contains a region that is unavailable in this deployment.");
       }
       return;
     }
-    setArea(selectedArea);
-    setSessionType(nextSessionType);
-    setRounds(nextRounds);
-    setRoundIndex(0);
-    setSelectedPoint(null);
-    setCurrentResult(null);
-    setResults([]);
-    setScreen("playing");
-    setShowHowTo(false);
-    setShowAbout(false);
-    setShowAreaMenu(false);
-    setShareStatus("");
-    setDailyError("");
+    setSessionLoading(true);
+    try {
+      const nextRounds = await hydrateRegions(selectedRegions);
+      setArea(selectedArea);
+      setSessionType(nextSessionType);
+      setRounds(nextRounds);
+      setRoundIndex(0);
+      setSelectedPoint(null);
+      setCurrentResult(null);
+      setResults([]);
+      setScreen("playing");
+      setShowHowTo(false);
+      setShowAbout(false);
+      setShowAreaMenu(false);
+      setShareStatus("");
+      setDailyError("");
+    } catch (error) {
+      setDailyError(
+        error instanceof Error ? error.message : "Unable to load region outlines."
+      );
+    } finally {
+      setSessionLoading(false);
+    }
   }
 
-  function startGame() {
-    beginSession("standard");
+  async function startGame() {
+    if (sessionLoading) return;
+    await beginSession("standard");
   }
 
-  function startAreaGame(selectedArea: Area) {
-    beginSession("standard", selectedArea);
+  async function startAreaGame(selectedArea: Area) {
+    if (sessionLoading) return;
+    await beginSession("standard", selectedArea);
   }
 
-  function openSavedDaily(savedResults: RoundResult[]) {
-    setResults(savedResults);
-    setRounds(savedResults.map(({ region: savedRegion }) => savedRegion));
+  async function openSavedDaily(savedResults: SavedDailyResult[]) {
+    const hydratedResults = await hydrateDailyResults(savedResults);
+    setResults(hydratedResults);
+    setRounds(hydratedResults.map(({ region: savedRegion }) => savedRegion));
     setSessionType("daily");
     setScreen("summary");
     setShareStatus("");
@@ -207,7 +233,7 @@ export default function Game() {
 
     const localRecord = localStorage.getItem(dailyStorageKey(dailyDate));
     if (localRecord) {
-      openSavedDaily(JSON.parse(localRecord).results);
+      await openSavedDaily(JSON.parse(localRecord).results);
       setDailyLoading(false);
       return;
     }
@@ -223,13 +249,13 @@ export default function Game() {
         throw new Error(status.error ?? "Unable to load the daily challenge.");
       }
       if (status.completed && status.results) {
-        openSavedDaily(hydrateDailyResults(status.results));
+        await openSavedDaily(status.results);
         return;
       }
       if (!status.available || !Array.isArray(status.regionIds)) {
         throw new Error(status.error ?? "Today's daily challenge is not available yet.");
       }
-      beginSession("daily", "whole-world", status.regionIds);
+      await beginSession("daily", "whole-world", status.regionIds);
     } catch (error) {
       setDailyError(
         error instanceof Error ? error.message : "Unable to load the daily challenge."
@@ -263,7 +289,11 @@ export default function Game() {
   async function continueGame() {
     if (roundIndex === ROUND_COUNT - 1) {
       if (sessionType === "daily") {
-        const record = { date: dailyDate, results };
+        const storedResults = results.map(({ region: playedRegion, guess }) => ({
+          regionId: playedRegion.id,
+          guess
+        }));
+        const record = { date: dailyDate, results: storedResults };
         localStorage.setItem(dailyStorageKey(dailyDate), JSON.stringify(record));
         setDailyComplete(true);
         try {
@@ -272,17 +302,14 @@ export default function Game() {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               deviceId: getDeviceId(),
-              results: results.map(({ region: playedRegion, guess }) => ({
-                regionId: playedRegion.id,
-                guess
-              })),
+              results: storedResults,
               totalScore
             })
           });
           if (response.status === 409) {
             const existing = await response.json();
             if (existing.results) {
-              openSavedDaily(hydrateDailyResults(existing.results));
+              await openSavedDaily(existing.results);
             }
           }
         } catch {
@@ -346,7 +373,7 @@ export default function Game() {
             <button
               className="primary-button hero-button"
               onClick={openDailyChallenge}
-              disabled={dailyLoading}
+              disabled={dailyLoading || sessionLoading}
             >
               {dailyLoading
                 ? "Checking…"
@@ -362,8 +389,9 @@ export default function Game() {
                 aria-expanded={showAreaMenu}
                 aria-controls="world-region-options"
                 onClick={() => setShowAreaMenu((current) => !current)}
+                disabled={sessionLoading}
               >
-                Play world region
+                {sessionLoading ? "Loading outlines…" : "Play world region"}
                 <span aria-hidden="true">⌄</span>
               </button>
               {showAreaMenu && (
@@ -378,6 +406,7 @@ export default function Game() {
                       role="menuitem"
                       key={option.value}
                       onClick={() => startAreaGame(option.value)}
+                      disabled={sessionLoading}
                     >
                       {option.label}
                     </button>
@@ -536,7 +565,11 @@ export default function Game() {
             </ol>
             <div className="summary-actions">
               {sessionType !== "daily" && (
-                <button className="primary-button" onClick={startGame}>
+                <button
+                  className="primary-button"
+                  onClick={startGame}
+                  disabled={sessionLoading}
+                >
                   Play again <span aria-hidden="true">↻</span>
                 </button>
               )}

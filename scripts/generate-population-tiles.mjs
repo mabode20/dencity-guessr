@@ -8,6 +8,7 @@ import {
   loadGeoNamesFallbackCities,
   loadUrbanCentres
 } from "./lib/region-cities.mjs";
+import { hydrateRegions } from "./lib/region-geometry.mjs";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const rootDirectory = path.resolve(currentDirectory, "..");
@@ -33,6 +34,11 @@ const ucdbPath =
     "GHS_UCDB_THEME_GHSL_GLOBE_R2024A.gpkg"
   );
 const regionsPath = path.join(rootDirectory, "data", "border-game-data.json");
+const retiredRegionsPath = path.join(
+  rootDirectory,
+  "data",
+  "retired-border-regions.json"
+);
 const populationOutputDirectory = path.join(
   rootDirectory,
   "public",
@@ -85,7 +91,17 @@ async function main() {
   requiredFile(regionsPath, "Border region catalogue");
   fs.mkdirSync(populationOutputDirectory, { recursive: true });
 
-  const { regions } = JSON.parse(fs.readFileSync(regionsPath, "utf8"));
+  const { regions: activeRegions } = JSON.parse(
+    fs.readFileSync(regionsPath, "utf8")
+  );
+  const retiredRegions = fs.existsSync(retiredRegionsPath)
+    ? JSON.parse(fs.readFileSync(retiredRegionsPath, "utf8")).regions ?? []
+    : [];
+  const activeIds = new Set(activeRegions.map(({ id }) => id));
+  const regions = hydrateRegions(rootDirectory, [
+    ...activeRegions,
+    ...retiredRegions.filter(({ id }) => !activeIds.has(id))
+  ]);
   const tiff = await fromFile(rasterPath);
   const image = await tiff.getImage();
   const pool = new Pool(4);

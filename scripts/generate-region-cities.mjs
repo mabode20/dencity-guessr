@@ -6,6 +6,7 @@ import {
   loadGeoNamesFallbackCities,
   loadUrbanCentres
 } from "./lib/region-cities.mjs";
+import { hydrateRegions } from "./lib/region-geometry.mjs";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const rootDirectory = path.resolve(currentDirectory, "..");
@@ -58,13 +59,13 @@ function main() {
   const retiredRegions = fs.existsSync(retiredRegionsPath)
     ? JSON.parse(fs.readFileSync(retiredRegionsPath, "utf8")).regions ?? []
     : [];
-  const regions = [
+  const regions = hydrateRegions(rootDirectory, [
     ...activeRegions,
     ...retiredRegions.filter(
       (retiredRegion) =>
         !activeRegions.some(({ id }) => id === retiredRegion.id)
     )
-  ];
+  ]);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const urbanCentres = loadUrbanCentres(ucdbPath, manifest);
   const fallbackCities = loadGeoNamesFallbackCities(citiesPath, manifest);
